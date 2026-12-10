@@ -13,7 +13,9 @@ from optbt.data.store import ChainStore
 from optbt.engine.costs import option_cost
 from optbt.engine.result import DAILY_COLS, EVENT_COLS, LEDGER_COLS, RunResult
 from optbt.engine.state import Book, LegPos
-from optbt.spec.strategy import (Contracts, FromSchedule, Monthly, NearestMonthly, RollDates, Strategy, TargetDTE,
+from optbt.engine.triggers import evaluate_triggers, restrike
+from optbt.spec.rules import KeepIf, TRIGGERS
+from optbt.spec.strategy import (Budget, Contracts, FromSchedule, Premium, Vega, Monthly, NearestMonthly, RollDates, Strategy, TargetDTE,
                                  TenorRule)
 
 
@@ -26,8 +28,13 @@ def code_version() -> str:
 
 
 class _Run:
-    def __init__(self, strategy: Strategy, store: ChainStore, market: MarketData, start, end):
+    def __init__(self, strategy: Strategy, store: ChainStore, market: MarketData, start, end, close_at_end=True):
         self.s, self.store, self.mkt = strategy, store, market
+        self.close_at_end = close_at_end
+        self.book: Book | None = None
+        self.last_reset = None
+        sig = strategy.signals if isinstance(strategy.signals, pd.DataFrame) else None
+        self.signals = sig
         self.cal = store.calendar
         n = len(self.cal)
         self.i_start = 0 if start is None else int(np.searchsorted(self.cal.values, np.datetime64(pd.Timestamp(start))))
@@ -105,7 +112,7 @@ class _Run:
         out = []
         for n_, ((j, lg, k, cs), m) in enumerate(zip(picked, mids)):
             q = (num / den) if isinstance(lg.qty, str) else float(lg.qty)
-            if qty_override is not None:
+            if qty_override is not None and qty_override[n_] is not None:
                 q = qty_override[n_]
             out.append(LegPos(lg.type, float(k), expiry, q, lg.delta, cs, j))
         exp_day = pd.Timestamp(expiry)
@@ -166,25 +173,70 @@ class _Run:
                     self.event(i, "early_exercise_risk", f"short deep ITM put {p.strike:g} {p.expiry} near expiry")
                     self.qa["early_exercise_flags"] += 1
 
+    # ---- sizing and signals ---------------------------------------------------------------------------------
+    def row(self, i: int):
+        """signal row for calendar position i: exact snapshot or calendar-day match, never carried from earlier days"""
+        if self.signals is None:
+            return None
+        for key in (self.cal[i], self.cal_days[i]):
+            if key in self.signals.index:
+                return self.signals.loc[key]
+        return None
+
+    def size(self, book: Book, i: int, row) -> None:
+        sz = self.s.sizing
+        if isinstance(sz, Contracts):
+            for p in book.legs:
+                p.qty = p.qty * sz.n
+            return
+        if isinstance(sz, Vega):
+            base = sum(p.qty * p.field("vega", i) * 100.0 for p in book.legs)
+            target = sz.frac * book.notional
+        else:
+            base = 0.0
+            for p in book.legs:
+                base += p.qty * p.mark(i) * 100.0
+            target = sz.frac * book.notional if isinstance(sz, Premium) else sz.fn(self.cal[i], row, book.notional)
+        if base > 0 and np.isfinite(target):
+            f = target / base
+            for p in book.legs:
+                p.qty *= f
+
     # ---- main loop --------------------------------------------------------------------------------------------
     def go(self) -> RunResult:
         R = self.rolls()
+        keepif = next((r for r in self.s.rules if isinstance(r, KeepIf)), None)
+        trig_rules = [r for r in self.s.rules if isinstance(r, TRIGGERS)]
+        v_prev = 0.0
         for r, (i0, sexp) in enumerate(R):
             i1 = R[r + 1][0] if r + 1 < len(R) else self.i_end
-            row = None
-            expiry = self.resolve_tenor(self.s.tenor, i0, sexp, row)
-            book = self.open_book(i0, expiry) if expiry else None
-            if book is None:
-                self.event(i0, "skip_roll", f"no two-sided quote for a target leg on {expiry}")
-                self.qa["skipped_rolls"] += 1
-                continue
+            row = self.row(i0)
+            book = self.book
+            keep = (keepif is not None and book is not None and not book.settled and keepif.fn(row)
+                    and (pd.Timestamp(book.expiry) - self.cal_days[i0]).days >= keepif.min_dte)
+            if keep:
+                book.notional = 100.0 * self.spot[i0]
+                self.event(i0, "keep", book.expiry)
+            else:
+                expiry = self.resolve_tenor(self.s.tenor, i0, sexp, row)
+                new = self.open_book(i0, expiry) if expiry else None
+                if book is not None and not book.settled:
+                    self.opt_cost[i0] += self.trade(book, i0, -1, "close")
+                self.book = book = None
+                if new is None:
+                    self.event(i0, "skip_roll", f"no two-sided quote for a target leg on {expiry}")
+                    self.qa["skipped_rolls"] += 1
+                    continue
+                self.size(new, i0, row)
+                self.book = book = new
+                self.opt_cost[i0] += self.trade(book, i0, +1, "open")
+                book.entry_val = book.value(i0)
+                self.event(i0, "roll", f"{expiry}")
             self.notional[i0] = book.notional
             v_prev = book.value(i0)
-            book.entry_val = v_prev
-            self.opt_cost[i0] += self.trade(book, i0, +1, "open")
-            self.event(i0, "roll", f"{expiry}")
             self.flags(book, i0)
             for i in range(i0 + 1, i1 + 1):
+                book = self.book
                 self.notional[i] = book.notional
                 if not book.settled and i >= book.i_expiry:
                     v = self.settle(book, i)
@@ -193,10 +245,22 @@ class _Run:
                     continue
                 v = book.value(i)
                 self.opt_pnl[i] += v - v_prev
-                if i == i1 and not book.settled:
-                    self.opt_cost[i] += self.trade(book, i, -1, "close")
+                if i < i1 and trig_rules and not book.settled:
+                    fired = evaluate_triggers(self, i, self.s.rules, self.row(i), book=book, value=v)
+                    if fired is not None:
+                        new = restrike(self, i, book=book)
+                        if new is not None:
+                            self.opt_cost[i] += (self.trade(book, i, -1, "restrike_close")
+                                                 + self.trade(new, i, +1, "restrike_open"))
+                            self.book = book = new
+                            v = book.value(i)
+                            book.entry_val = v
+                            self.last_reset = self.cal_days[i]
+                            self.event(i, "trigger", fired)
                 self.flags(book, i)
                 v_prev = v
+        if self.close_at_end and self.book is not None and not self.book.settled:
+            self.opt_cost[self.i_end] += self.trade(self.book, self.i_end, -1, "close")
         return self.result()
 
     def result(self) -> RunResult:
@@ -223,6 +287,7 @@ class _Run:
 
 
 def run(strategy: Strategy, store: ChainStore, market: MarketData, start: str | None = None,
-        end: str | None = None) -> RunResult:
-    """Run a strategy on the store's clock. See RunResult for units."""
-    return _Run(strategy, store, market, start, end).go()
+        end: str | None = None, close_at_end: bool = True) -> RunResult:
+    """Run a strategy on the store's clock. See RunResult for units.
+    close_at_end=False leaves the last book marked at mid without an exit trade (the signals study's convention)."""
+    return _Run(strategy, store, market, start, end, close_at_end).go()
