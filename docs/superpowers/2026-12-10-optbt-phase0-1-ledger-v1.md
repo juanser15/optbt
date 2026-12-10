@@ -105,3 +105,11 @@ Final: minor (deferred): golden tests compare sums only; per-day locks against t
 Final: minor (deferred): untested Focus-1 (listed expiry, no eligible quote) and Focus-5 no-quote branches; speed test sits in the default suite.
 Final: housekeeping: store_legacy4/ was tracked (derived data, ~10 MB); untracked and ignored — rebuilt by tools/ingest.py store legacy4.
 Final: minor (deferred): market QA counters not copied into run qa; event order within one timestamp differs fast vs loop.
+
+## Polish pass (polish-v1), after the user asked for everything
+Polish: fixed all 11 deferred minors; tests in tests/engine/test_polish.py (RED as a group at collection, GREEN after), suite 142/142.
+Polish: Ruling: a roll date with no session rolls at the next snapshot (roll_moved event); if that lands on the next roll's snapshot the roll is skipped — cost if wrong: one day later entry on holidays.
+Polish: Ruling: a skipped roll and the final close set the book delta to 0, so the stock hedge unwinds (and pays its cost) at the next rebalance — cost if wrong: hedged goldens move by a few 1e-6 (inside their tolerance).
+Polish: Ruling: no position opens on a carried quote (stale_days > 0) or when the entry snapshot is the last one on or before expiry; exits on carried quotes are allowed and flagged in ledger.stale — cost if wrong: rare skipped rolls on illiquid strike legs.
+Polish: Ruling: each spot gap gets its own causal bias from the 21 days before it; no after-gap fallback (bias 0, counted as unestimated) — cost if wrong: none on SPY (one gap, identical numbers).
+Polish: Ruling: events are sorted canonically by (ts, kind, detail) in both engines — cost if wrong: none.
