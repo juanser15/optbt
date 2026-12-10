@@ -1,0 +1,228 @@
+"""Day loop over the clock calendar: rolls, sizing, triggers, expiry, costs. Decisions at calendar position i use
+only data at positions <= i (marks, vendor greeks, spot, signals as of i)."""
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from optbt.data.market import MarketData
+from optbt.data.store import ChainStore
+from optbt.engine.costs import option_cost
+from optbt.engine.result import DAILY_COLS, EVENT_COLS, LEDGER_COLS, RunResult
+from optbt.engine.state import Book, LegPos
+from optbt.spec.strategy import (Contracts, FromSchedule, Monthly, NearestMonthly, RollDates, Strategy, TargetDTE,
+                                 TenorRule)
+
+
+def code_version() -> str:
+    try:
+        return subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=Path(__file__).resolve().parent,
+                              capture_output=True, text=True, timeout=5).stdout.strip() or "unknown"
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+
+
+class _Run:
+    def __init__(self, strategy: Strategy, store: ChainStore, market: MarketData, start, end):
+        self.s, self.store, self.mkt = strategy, store, market
+        self.cal = store.calendar
+        n = len(self.cal)
+        self.i_start = 0 if start is None else int(np.searchsorted(self.cal.values, np.datetime64(pd.Timestamp(start))))
+        self.i_end = n - 1 if end is None else int(np.searchsorted(self.cal.values, np.datetime64(pd.Timestamp(end)), "right")) - 1
+        self.spot = market.spot_series.reindex(self.cal).to_numpy(dtype=float)
+        self.opt_pnl, self.opt_cost = np.zeros(n), np.zeros(n)
+        self.stk_pnl, self.stk_cost = np.zeros(n), np.zeros(n)
+        self.notional = np.full(n, np.nan)
+        self.ledger, self.events = [], []
+        self.qa = dict(stale_marks=0, stub_marks=0, parity_spot_days=0, skipped_rolls=0, expiry_settles=0,
+                       early_exercise_flags=0, parity_resid_median=np.nan)
+        self.cal_days = self.cal.normalize()
+        div = market.dividends
+        # first calendar position on or after each ex-date
+        self.div_at = {int(k): float(a) for k, a in zip(np.searchsorted(self.cal_days.values, div.index.values), div.values)
+                       if k < n}
+
+    # ---- schedule and tenor -----------------------------------------------------------------------------------
+    def rolls(self) -> list[tuple[int, str | None]]:
+        sch = self.s.schedule
+        out = []
+        if isinstance(sch, RollDates):
+            for j, d in enumerate(sch.dates):
+                day = pd.Timestamp(d)
+                k = int(np.searchsorted(self.cal_days.values, np.datetime64(day)))
+                if k >= len(self.cal) or self.cal_days[k] != day:
+                    self.event(None, "skip_roll", f"{d}: not a snapshot date")
+                    self.qa["skipped_rolls"] += 1
+                    continue
+                # the day's clock snapshot is the last one of that day on this clock (15:30, 13:15 on half days)
+                k = int(np.searchsorted(self.cal_days.values, np.datetime64(day), "right")) - 1
+                out.append((k, sch.expiries[j] if sch.expiries else None))
+        elif isinstance(sch, Monthly):
+            ym = self.cal_days.to_period("M")
+            for k in np.flatnonzero(np.r_[True, ym[1:] != ym[:-1]]):
+                kk = int(np.searchsorted(self.cal_days.values, self.cal_days.values[k], "right")) - 1
+                out.append((kk, None))
+        return [(k, e) for k, e in out if self.i_start <= k <= self.i_end]
+
+    def resolve_tenor(self, tenor, i: int, sched_exp: str | None, row) -> str | None:
+        if isinstance(tenor, TenorRule):
+            tenor = tenor.fn(row)
+        ts = self.cal[i]
+        if isinstance(tenor, FromSchedule):
+            return sched_exp
+        if isinstance(tenor, NearestMonthly):
+            return self.store.nearest_monthly(ts, tenor.min_dte)
+        if isinstance(tenor, TargetDTE):
+            return self.store.target_dte(ts, tenor.dte, self.store.expiries(ts))
+        if isinstance(tenor, str):
+            return tenor
+        raise TypeError(f"unknown tenor {tenor!r}")
+
+    # ---- position ---------------------------------------------------------------------------------------------
+    def open_book(self, i: int, expiry: str, legs=None, qty_override: list[float] | None = None) -> Book | None:
+        legs = self.s.legs if legs is None else legs
+        ts = self.cal[i]
+        picked = []
+        for j, lg in enumerate(legs):
+            if lg.delta is not None:
+                k = self.store.pick(ts, expiry, lg.type, lg.delta)
+            elif lg.moneyness is not None:
+                k = self.store.pick_moneyness(ts, expiry, lg.type, lg.moneyness, self.spot[i])
+            else:
+                k = lg.strike
+            if k is None:
+                return None
+            cs = self.store.series(expiry, lg.type, k)
+            if cs is None or cs.at(i) < 0 or not np.isfinite(cs.mid[cs.at(i)]):
+                return None
+            picked.append((j, lg, k, cs))
+        mids = [float(cs.mid[cs.at(i)]) for _, _, _, cs in picked]
+        num = sum(abs(float(lg.qty)) * m for (_, lg, _, _), m in zip(picked, mids) if not isinstance(lg.qty, str))
+        den = sum(m for (_, lg, _, _), m in zip(picked, mids) if isinstance(lg.qty, str))
+        out = []
+        for n_, ((j, lg, k, cs), m) in enumerate(zip(picked, mids)):
+            q = (num / den) if isinstance(lg.qty, str) else float(lg.qty)
+            if qty_override is not None:
+                q = qty_override[n_]
+            out.append(LegPos(lg.type, float(k), expiry, q, lg.delta, cs, j))
+        exp_day = pd.Timestamp(expiry)
+        k_exp = int(np.searchsorted(self.cal_days.values, np.datetime64(exp_day), "right")) - 1
+        if exp_day > self.cal_days[-1]:
+            k_exp = len(self.cal)  # expires after the data ends: never settled in-sample
+        return Book(out, expiry, i, k_exp, notional=100.0 * self.spot[i])
+
+    def trade(self, book: Book, i: int, sign: int, reason: str) -> float:
+        """sign +1 opens the book, -1 closes it; returns $ cost"""
+        c = 0.0
+        sf = self.s.costs.spread_frac
+        for p in book.legs:
+            k = p.series.at(i)
+            spr = float(p.series.spr[k]) if k >= 0 else np.nan
+            mid = float(p.series.mid[k]) if k >= 0 else np.nan
+            q = sign * p.qty
+            cost = option_cost(q, spr, self.s.costs)
+            px = mid + np.sign(q) * sf * (spr if np.isfinite(spr) else 0.0)
+            self.ledger.append((self.cal[i], p.expiry, p.type, p.strike, q, px, spr, cost, reason))
+            c += cost
+        return c
+
+    def settle(self, book: Book, i: int) -> float:
+        """intrinsic value at the last snapshot on or before expiry, no cost; returns book value"""
+        S = self.spot[i]
+        v = 0.0
+        for p in book.legs:
+            intr = max(p.strike - S, 0.0) if p.type == "P" else max(S - p.strike, 0.0)
+            v += p.qty * 100.0 * intr
+            self.ledger.append((self.cal[i], p.expiry, p.type, p.strike, -p.qty, intr, 0.0, 0.0, "expiry"))
+        self.event(i, "expiry_settle", f"{book.expiry} S={S:.4f}")
+        self.qa["expiry_settles"] += 1
+        book.settled = True
+        return v
+
+    def event(self, i, kind: str, detail: str = ""):
+        self.events.append((self.cal[i] if i is not None else pd.NaT, kind, detail))
+
+    def flags(self, book: Book, i: int) -> None:
+        if book.settled:
+            return
+        for p in book.legs:
+            k = p.series.at(i)
+            if k >= 0:
+                self.qa["stale_marks"] += int(p.series.stale_days[k] > 0)
+                self.qa["stub_marks"] += int(bool(p.series.stub[k]))
+        S = self.spot[i]
+        if i in self.div_at:
+            for p in book.legs:
+                if p.type == "C" and p.qty < 0 and S > p.strike:
+                    self.event(i, "early_exercise_risk", f"short ITM call {p.strike:g} {p.expiry} over ex-div")
+                    self.qa["early_exercise_flags"] += 1
+        dte = (pd.Timestamp(book.expiry) - self.cal_days[i]).days
+        if dte <= 7:
+            for p in book.legs:
+                if p.type == "P" and p.qty < 0 and p.strike > 1.05 * S:
+                    self.event(i, "early_exercise_risk", f"short deep ITM put {p.strike:g} {p.expiry} near expiry")
+                    self.qa["early_exercise_flags"] += 1
+
+    # ---- main loop --------------------------------------------------------------------------------------------
+    def go(self) -> RunResult:
+        R = self.rolls()
+        for r, (i0, sexp) in enumerate(R):
+            i1 = R[r + 1][0] if r + 1 < len(R) else self.i_end
+            row = None
+            expiry = self.resolve_tenor(self.s.tenor, i0, sexp, row)
+            book = self.open_book(i0, expiry) if expiry else None
+            if book is None:
+                self.event(i0, "skip_roll", f"no two-sided quote for a target leg on {expiry}")
+                self.qa["skipped_rolls"] += 1
+                continue
+            self.notional[i0] = book.notional
+            v_prev = book.value(i0)
+            book.entry_val = v_prev
+            self.opt_cost[i0] += self.trade(book, i0, +1, "open")
+            self.event(i0, "roll", f"{expiry}")
+            self.flags(book, i0)
+            for i in range(i0 + 1, i1 + 1):
+                self.notional[i] = book.notional
+                if not book.settled and i >= book.i_expiry:
+                    v = self.settle(book, i)
+                    self.opt_pnl[i] += v - v_prev
+                    v_prev = 0.0
+                    continue
+                v = book.value(i)
+                self.opt_pnl[i] += v - v_prev
+                if i == i1 and not book.settled:
+                    self.opt_cost[i] += self.trade(book, i, -1, "close")
+                self.flags(book, i)
+                v_prev = v
+        return self.result()
+
+    def result(self) -> RunResult:
+        R = self.rolls_first()
+        sl = slice(R, self.i_end + 1)
+        daily = pd.DataFrame({"opt_pnl": self.opt_pnl[sl], "opt_cost": self.opt_cost[sl], "stk_pnl": self.stk_pnl[sl],
+                              "stk_cost": self.stk_cost[sl], "notional": self.notional[sl]}, index=self.cal[sl])
+        daily["notional"] = daily.notional.ffill()
+        daily["pnl"] = daily.opt_pnl - daily.opt_cost + daily.stk_pnl - daily.stk_cost
+        daily["ret"] = daily.pnl / daily.notional
+        src = self.mkt.spot_source_series.reindex(daily.index)
+        self.qa["parity_spot_days"] = int(src.isin(["parity", "parity_legacy"]).sum())
+        meta = dict(data_version=self.store.data_version, config_hash=self.s.config_hash(), code_version=code_version(),
+                    clock=self.store.clock, start=str(self.cal[sl][0]) if len(daily) else None,
+                    end=str(self.cal[self.i_end]))
+        return RunResult(daily=daily[list(DAILY_COLS)], ledger=pd.DataFrame(self.ledger, columns=list(LEDGER_COLS)),
+                         events=pd.DataFrame(self.events, columns=list(EVENT_COLS)), qa=self.qa, meta=meta)
+
+    def rolls_first(self) -> int:
+        led = [t for t, *_ in self.ledger]
+        ev = [t for t, k, _ in self.events if k in ("roll", "skip_roll") and pd.notna(t)]
+        first = min(led + ev) if (led or ev) else self.cal[self.i_start]
+        return int(np.searchsorted(self.cal.values, np.datetime64(first)))
+
+
+def run(strategy: Strategy, store: ChainStore, market: MarketData, start: str | None = None,
+        end: str | None = None) -> RunResult:
+    """Run a strategy on the store's clock. See RunResult for units."""
+    return _Run(strategy, store, market, start, end).go()
