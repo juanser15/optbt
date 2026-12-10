@@ -38,13 +38,16 @@ def _rule(legs):
     return rule
 
 
-def build(states: pd.Series, F: pd.DataFrame, store, d: float, tenor: str, use: str, start=START, end=END) -> Strategy:
+def build(states: pd.Series, F: pd.DataFrame, store, d: float, tenor: str, use: str, filt: str = "skew", start=START,
+          end=END) -> Strategy:
+    """filt "none" marks every snapshot skew_ok, so the filter is part of the strategy's inputs (and its hash)."""
     target, roll_dte, min_dte = TENORS_GN[tenor]
     days = pd.DatetimeIndex(store.calendar).normalize().unique()
     sig = lagged_signal(states, days, LAG) if use == "riskoff" else pd.Series(1.0, index=days)
     sched, rows = regime_schedule(sig, store, start, end, tenor=target, roll_dte=roll_dte, min_dte=min_dte)
     rk = F["put_skew_rk"].reindex(rows.index)
-    rows = rows.assign(skew_ok=((rk >= SKEW_BAND[0]) & (rk <= SKEW_BAND[1])).fillna(False).astype(bool))
+    ok = ((rk >= SKEW_BAND[0]) & (rk <= SKEW_BAND[1])).fillna(False).astype(bool)
+    rows = rows.assign(skew_ok=True if filt == "none" else ok)
     legs = collar(d)
     if use == "riskoff":
         return Strategy("SPY", sched, legs, FromSchedule(), Contracts(1), signals=rows, leg_rule=_rule(legs))
@@ -74,7 +77,7 @@ def preregister_v6(registry, store, market, states, F, version: str) -> list[dic
     for d, t, u, f in CELLS:
         hyp = (f"Gamma-neutral collar (paper v1), {int(round(d * 100))}-delta put, {t}, {u}, skew filter {f}: beats SPY "
                f"buy & hold on CAGR and Sharpe and beats {'SPY on/T-bills off' if u == 'riskoff' else 'SPY'}.")
-        out.append(registry.preregister(_name(d, t, u, f, version), build(states, F, store, d, t, u), hyp,
+        out.append(registry.preregister(_name(d, t, u, f, version), build(states, F, store, d, t, u, f), hyp,
                                         dict(CRITERIA), store, market, start=START, end=END))
     return out
 
@@ -87,7 +90,7 @@ def run_v6(store, market, registry, states, F, version: str, seed: int = 0) -> t
         name = _name(d, t, u, f, version)
         if registry.pending(name) is None:
             raise KeyError(f"{name} not preregistered")
-        s = build(states, F, store, d, t, u)
+        s = build(states, F, store, d, t, u, f)
         res = run(s, store, market, start=START, end=END)
         open_ts = list(res.ledger[res.ledger.reason == "open"].ts.drop_duplicates())
         acct, rl = replay(res, cash, market, plan(u, f, s.signals, open_ts))
