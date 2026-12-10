@@ -33,6 +33,48 @@ def test_config_hash_tracks_signal_data():
     assert _p10(signals=s1).config_hash() != _p10(signals=s2).config_hash()
 
 
+_SCALE = 0.001
+
+
+def _mk_rule(col):
+    def rule(row):
+        return (Leg("P", delta=-0.10 if row[col] > 0 else -0.05),)
+    return rule
+
+
+def test_config_hash_tracks_closure_values():
+    # same source, different captured value: must not collide (D2 vs D2b shared a hash)
+    assert _p10(leg_rule=_mk_rule("put_skew_rk")).config_hash() != _p10(leg_rule=_mk_rule("rel_skew_rk")).config_hash()
+    assert _p10(leg_rule=_mk_rule("a")).config_hash() == _p10(leg_rule=_mk_rule("a")).config_hash()
+
+
+def test_config_hash_tracks_referenced_globals(monkeypatch):
+    import sys
+    f = lambda ts, row, notional: _SCALE * notional  # noqa: E731
+    h1 = _p10(sizing=Budget(f)).config_hash()
+    monkeypatch.setattr(sys.modules[__name__], "_SCALE", 0.002)
+    assert _p10(sizing=Budget(f)).config_hash() != h1
+
+
+def test_config_hash_follows_called_helpers(monkeypatch):
+    import sys
+    g = lambda ts, row, notional: _mk_rule("x") and _SCALE * notional  # noqa: E731
+    h1 = _p10(sizing=Budget(g)).config_hash()
+    monkeypatch.setattr(sys.modules[__name__], "_SCALE", 0.003)
+    assert _p10(sizing=Budget(g)).config_hash() != h1
+
+
+def test_config_hash_is_deterministic_across_processes():
+    import subprocess
+    import sys
+    code = ("from tests.spec.test_spec import _p10, _mk_rule; import functools;"
+            "from optbt.spec.strategy import Budget;"
+            "print(_p10(leg_rule=_mk_rule('a'), sizing=Budget(functools.partial(lambda k, ts, row, n: k * n, 0.001)))"
+            ".config_hash())")
+    a, b = (subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout
+            for _ in range(2))
+    assert a == b and len(a.strip()) == 12
+
 def test_is_static():
     assert _p10().is_static()
     assert not _p10(rules=(GainTrigger(),)).is_static()

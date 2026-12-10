@@ -2,13 +2,16 @@
 (100 shares each, long positive), money in $, DTE in calendar days."""
 from __future__ import annotations
 
+import functools
 import hashlib
 import inspect
 import json
+import sysconfig
 from dataclasses import dataclass, field, fields, is_dataclass
 from functools import cached_property
 from typing import Callable, Literal, Union
 
+import numpy as np
 import pandas as pd
 
 from optbt.spec.rules import KeepIf, MinResetGap, NoResetBelowDTE
@@ -132,24 +135,79 @@ class Costs:
 
 
 # ---- strategy ---------------------------------------------------------------------------------------------------
-def _canon(x):
+_LIB = ("site-packages", "dist-packages", sysconfig.get_paths()["stdlib"])
+
+
+def _code_names(co) -> set:
+    names = set(co.co_names)
+    for c in co.co_consts:
+        if inspect.iscode(c):
+            names |= _code_names(c)
+    return names
+
+
+def _fn_canon(x, seen: set) -> dict:
+    """A callable's identity: qualname, source hash and, for user code, the values it reads from its closure and
+    module globals (recursively, cycle-guarded). Library code (stdlib, site-packages) is versioned by the
+    environment and is not descended into."""
+    if isinstance(x, functools.partial):
+        return {"__partial__": _canon(x.func, seen), "args": _canon(list(x.args), seen),
+                "kw": _canon(dict(x.keywords), seen)}
+    if inspect.isclass(x):
+        return {"__class__": f"{x.__module__}.{x.__qualname__}"}
+    try:
+        src = inspect.getsource(x)
+    except (OSError, TypeError):
+        src = repr(x) if " at 0x" not in repr(x) else type(x).__qualname__
+    out = {"__fn__": getattr(x, "__qualname__", type(x).__qualname__), "src": hashlib.sha256(src.encode()).hexdigest()}
+    code = getattr(x, "__code__", None)
+    if code is None or id(x) in seen:
+        return out
+    try:
+        if any(t and t in inspect.getfile(x) for t in _LIB):
+            return out
+    except TypeError:
+        return out
+    seen.add(id(x))
+    env = {}
+    for name, cell in zip(code.co_freevars, x.__closure__ or ()):
+        try:
+            env[name] = cell.cell_contents
+        except ValueError:
+            env[name] = "<empty cell>"
+    g = getattr(x, "__globals__", {})
+    for name in sorted(_code_names(code)):
+        if name in g and name not in env:
+            env[name] = g[name]
+    out["env"] = {k: ({"__module__": v.__name__} if inspect.ismodule(v) else _canon(v, seen))
+                  for k, v in sorted(env.items())}
+    return out
+
+
+def _canon(x, seen: set | None = None):
+    """JSON-able, process-independent canonical form used for config hashes."""
+    seen = set() if seen is None else seen
     if is_dataclass(x) and not isinstance(x, type):
-        return {"__type__": type(x).__name__, **{f.name: _canon(getattr(x, f.name)) for f in fields(x)}}
+        return {"__type__": type(x).__name__, **{f.name: _canon(getattr(x, f.name), seen) for f in fields(x)}}
     if isinstance(x, pd.DataFrame):
         return {"__frame__": hashlib.sha256(pd.util.hash_pandas_object(x, index=True).values.tobytes()
                                             + ",".join(map(str, x.columns)).encode()).hexdigest()}
+    if isinstance(x, np.ndarray):
+        return {"__array__": hashlib.sha256(np.ascontiguousarray(x).tobytes() + str(x.dtype).encode()
+                                            + str(x.shape).encode()).hexdigest()}
     if callable(x):
-        try:
-            src = inspect.getsource(x)
-        except (OSError, TypeError):
-            src = repr(x)
-        return {"__fn__": getattr(x, "__qualname__", repr(x)), "src": hashlib.sha256(src.encode()).hexdigest()}
+        return _fn_canon(x, seen)
     if isinstance(x, dict):
-        return {str(k): _canon(v) for k, v in sorted(x.items())}
-    if isinstance(x, (list, tuple)):
-        return [_canon(v) for v in x]
-    return x
-
+        return {str(k): _canon(v, seen) for k, v in sorted(x.items(), key=lambda kv: str(kv[0]))}
+    if isinstance(x, (list, tuple, set, frozenset)):
+        v = [_canon(v, seen) for v in x]
+        return sorted(v, key=lambda e: json.dumps(e, sort_keys=True, default=str)) if isinstance(x, (set, frozenset)) else v
+    if isinstance(x, np.generic):
+        return x.item()
+    if isinstance(x, (str, int, float, bool, type(None))):
+        return x
+    r = repr(x)
+    return {"__obj__": type(x).__qualname__} if " at 0x" in r else r
 
 @dataclass(frozen=True)
 class Strategy:

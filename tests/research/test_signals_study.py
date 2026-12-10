@@ -3,7 +3,7 @@ import pytest
 
 from optbt.engine.loop import run
 from optbt.research.registry import Registry
-from optbt.research.studies.signals import START, run_study, strategies, with_ranks
+from optbt.research.studies.signals import HYPOTHESES, START, preregister_study, run_study, strategies, with_ranks
 from optbt.signals.surface import surface_features
 
 
@@ -16,16 +16,25 @@ def test_rebuilt_D1_equals_golden_on_study_features(daily_store, legacy_market, 
     assert abs(res.daily.ret.sum() - golden["sg_D1_size_sum_ret"]) < 1e-9
 
 
-def test_causal_study_runs_and_registers(daily_store, legacy_market, rolls, tmp_path, spyth_root):
+def test_causal_study_runs_and_registers(daily_store, legacy_market, rolls, tmp_path, spyth_root, monkeypatch):
+    import optbt.engine.loop as loop
+    monkeypatch.setattr(loop, "code_version", lambda: "abc1234")
     import pickle
     legacy = {k: float(v[0].ret.sum()) for k, v in pickle.load(open(spyth_root / "sg_results.pkl", "rb"))["RES"].items()}
     F = with_ranks(surface_features(daily_store, legacy_market))
     reg = Registry(tmp_path / "reg.jsonl")
-    out = run_study(daily_store, legacy_market, reg, F, rolls, legacy=legacy)
+    with pytest.raises(KeyError, match="preregist"):  # the study refuses to run without a prior registration
+        run_study(daily_store, legacy_market, reg, F, rolls, version="vT", legacy=legacy)
+    preregister_study(reg, daily_store, legacy_market, F, rolls, version="vT")
+    out = run_study(daily_store, legacy_market, reg, F, rolls, version="vT", legacy=legacy)
     assert set(out.name) == {"S_P10_delta", "D0_P10_const_prem", "D1_size", "D2_skew", "D2b_rel_skew", "D3_term"}
     assert (out.violations == 0).all()
     t = reg.table()
-    assert set(t[t.tag == "posthoc"].name) == {"D2b_rel_skew"}
+    assert set(t[t.tag == "posthoc"].name) == {"D2b_rel_skew-vT"}
     assert (t[(t.tag == "prereg")].groupby("name").status.apply(set) == {"pending", "done"}).all()
+    done = t[(t.tag == "prereg") & (t.status == "done")].set_index("name")
+    for n, row in out.set_index("name").iterrows():  # pass/fail comes from the registry's own evaluation
+        if HYPOTHESES[n][0] == "prereg":
+            assert done.loc[f"{n}-vT", "passed"] == (row.passed if HYPOTHESES[n][2] else None)
     d1 = out.set_index("name").loc["D1_size"]
     assert pd.notna(d1.legacy_sum_ret) and d1.ci_lo <= d1.ann_ret_diff_vs_D0 <= d1.ci_hi

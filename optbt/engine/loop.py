@@ -22,18 +22,27 @@ from optbt.spec.strategy import (Budget, Contracts, FromSchedule, Premium, Vega,
                                  TenorRule)
 
 
-@lru_cache(maxsize=1)
-def code_version() -> str:
-    """git commit of the package, suffixed -dirty when tracked files under optbt/ differ from it"""
-    here = Path(__file__).resolve().parents[1]
+def _git_version(here: Path) -> str:
+    def git(*a):
+        return subprocess.run(["git", "-c", "core.untrackedCache=false", *a], cwd=here, capture_output=True,
+                              text=True, timeout=5).stdout.strip()
     try:
-        head = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=here, capture_output=True, text=True,
-                              timeout=5).stdout.strip() or "unknown"
-        dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no", "--", str(here)], cwd=here,
-                               capture_output=True, text=True, timeout=5).stdout.strip()
-        return head + ("-dirty" if dirty else "")
+        head = git("log", "-1", "--format=%h", "--", ".") or "unknown"
+        return head + ("-dirty" if git("status", "--porcelain", "--untracked-files=all", "--", ".") else "")
     except (OSError, subprocess.SubprocessError):
         return "unknown"
+
+
+@lru_cache(maxsize=1)
+def _package_version() -> str:
+    return _git_version(Path(__file__).resolve().parents[1])
+
+
+def code_version(pkg: Path | None = None) -> str:
+    """Last commit that touched the package directory, suffixed -dirty when files under it differ from that commit
+    or untracked (non-ignored) files exist there. Commits outside the package (registry, docs) leave it unchanged.
+    The installed package's version is read once per process (the code a process runs is fixed at import)."""
+    return _package_version() if pkg is None else _git_version(Path(pkg))
 
 
 def unsupported(s: Strategy) -> list[str]:
@@ -496,7 +505,9 @@ def run(strategy: Strategy, store: ChainStore, market: MarketData, start: str | 
     engine: "auto" (fast path for static strategies), "loop" or "fast"."""
     if engine == "fast" or (engine == "auto" and strategy.is_static()):
         from optbt.engine.fastpath import run_static
-        return run_static(strategy, store, market, start, end, close_at_end)
-    res = _Run(strategy, store, market, start, end, close_at_end).go()
-    res.meta["engine"] = "loop"
+        res = run_static(strategy, store, market, start, end, close_at_end)
+    else:
+        res = _Run(strategy, store, market, start, end, close_at_end).go()
+        res.meta["engine"] = "loop"
+    res.meta["window"] = [None if start is None else str(start), None if end is None else str(end)]  # as requested
     return res

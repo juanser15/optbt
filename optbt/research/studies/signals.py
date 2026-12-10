@@ -26,12 +26,12 @@ HYPOTHESES = {
     "S_P10_delta": ("prereg", "Reference: 10-delta put, one contract, delta lock-in.", {}),
     "D0_P10_const_prem": ("prereg", "Reference: constant premium budget.", {}),
     "D1_size": ("prereg", "Spending more when the 10-delta wing is cheap vs realized vol beats D0.",
-                {"ann_ret_diff_vs_D0": "> 0", "bootstrap_p_le_0": "< 0.10"}),
+                {"ann_ret_diff_vs_D0": [">", 0.0], "bootstrap_p_le_0": ["<", 0.10]}),
     "D2_skew": ("prereg", "Picking the structure by put-skew tercile beats D0.",
-                {"ann_ret_diff_vs_D0": "> 0", "bootstrap_p_le_0": "< 0.10"}),
+                {"ann_ret_diff_vs_D0": [">", 0.0], "bootstrap_p_le_0": ["<", 0.10]}),
     "D2b_rel_skew": ("posthoc", "Relative skew (p10/atm3m) instead of skew in vol points (found after D2 failed).", {}),
     "D3_term": ("prereg", "Short tenor and keep-if-inverted by term structure, plus a vol lock-in, beats D0.",
-                {"ann_ret_diff_vs_D0": "> 0", "bootstrap_p_le_0": "< 0.10"}),
+                {"ann_ret_diff_vs_D0": [">", 0.0], "bootstrap_p_le_0": ["<", 0.10]}),
 }
 
 
@@ -78,18 +78,29 @@ def strategies(F: pd.DataFrame, rolls) -> dict:
     }
 
 
-def run_study(store, market, registry, F: pd.DataFrame, rolls, legacy: dict | None = None, seed: int = 0,
-              **run_kw) -> pd.DataFrame:
+def _name(name: str, version: str) -> str:
+    return f"{name}-{version}"
+
+
+def preregister_study(registry, store, market, F: pd.DataFrame, rolls, version: str, **run_kw) -> list[dict]:
+    """Write the study's preregistrations (run separately, before run_study, from a committed tree)."""
     S = strategies(with_ranks(F), rolls)
+    return [registry.preregister(_name(n, version), S[n], hyp, crit, store, market, start=START, **run_kw)
+            for n, (tag, hyp, crit) in HYPOTHESES.items() if tag == "prereg"]
+
+
+def run_study(store, market, registry, F: pd.DataFrame, rolls, version: str, legacy: dict | None = None,
+              seed: int = 0, **run_kw) -> pd.DataFrame:
+    """Runs every strategy; preregistered ones need a pending registration (preregister_study) and their pass/fail
+    comes from the registry's evaluation of the preregistered criteria."""
+    S = strategies(with_ranks(F), rolls)
+    missing = [n for n, h in HYPOTHESES.items() if h[0] == "prereg" and registry.pending(_name(n, version)) is None]
+    if missing:
+        raise KeyError(f"not preregistered for {version}: {missing}; run preregister_study first")
     R, rows = {}, []
     days = store.calendar.normalize().unique()
     spy, cash = benchmark(market, days)
     for name, s in S.items():
-        tag, hyp, crit = HYPOTHESES[name]
-        if tag == "prereg":
-            t = registry.table()
-            if t.empty or not ((t.name == name) & (t.tag == "prereg") & (t.status == "pending")).any():
-                registry.preregister(name, s, hyp, crit)
         res = run(s, store, market, start=START, **run_kw)
         r = res.daily.ret.groupby(res.daily.index.normalize()).sum()
         m = standard(r, spy, cash, res.ledger, stock_costs=float(res.daily.stk_cost.sum()))
@@ -98,14 +109,14 @@ def run_study(store, market, registry, F: pd.DataFrame, rolls, legacy: dict | No
     for name, (s, res, r, m) in R.items():
         bs = block_bootstrap_diff(r, base, lambda x: x.mean() * 252, seed=seed) if name != "D0_P10_const_prem" else None
         tag = HYPOTHESES[name][0]
-        passed = (bs["point"] > 0 and bs["p_le_0"] < 0.10) if (bs and HYPOTHESES[name][2]) else None
         out = dict(m, sum_ret=float(r.sum()), resets=int((res.events.kind == "trigger").sum()),
                    ann_ret_diff_vs_D0=bs["point"] if bs else 0.0, ci_lo=bs["lo"] if bs else np.nan,
                    ci_hi=bs["hi"] if bs else np.nan, bootstrap_p_le_0=bs["p_le_0"] if bs else np.nan)
         if tag == "prereg":
-            registry.complete(name, s, res, out, passed=passed)
+            passed = registry.complete(_name(name, version), res, out)["passed"]
         else:
-            registry.posthoc(name, s, res, out, note=HYPOTHESES[name][1])
+            registry.posthoc(_name(name, version), res, out, note=HYPOTHESES[name][1])
+            passed = None
         rows.append(dict(name=name, tag=tag, passed=passed, violations=len(check_run(res)),
                          legacy_sum_ret=(legacy or {}).get(name, np.nan), **out))
     return pd.DataFrame(rows)

@@ -7,7 +7,8 @@ import pytest
 from optbt.data.store import is_monthly
 from optbt.engine.checks import check_run
 from optbt.research.registry import Registry
-from optbt.research.validation import THRESHOLDS, compare, monthly_expiry_rolls, replicate, run_validation
+from optbt.research.validation import (THRESHOLDS, compare, monthly_expiry_rolls, preregister_validation, replicate,
+                                      run_validation)
 
 EXT = Path(__file__).resolve().parents[2] / "store" / "external" / "cboe_indices-v1.parquet"
 
@@ -38,11 +39,18 @@ def test_replicas_run_clean(name, daily_store, legacy_market):
     assert check_run(res) == [] and r.notna().all() and res.qa["skipped_rolls"] <= 3
 
 
-def test_validation_is_preregistered_and_recorded(daily_store, legacy_market, tmp_path):
+def test_validation_is_preregistered_and_recorded(daily_store, legacy_market, tmp_path, monkeypatch):
     if not EXT.exists():
         pytest.skip("run tools/fetch_cboe_indices.py first")
+    import optbt.engine.loop as loop
+    monkeypatch.setattr(loop, "code_version", lambda: "abc1234")
     reg = Registry(tmp_path / "reg.jsonl")
-    out = run_validation(daily_store, legacy_market, reg, pd.read_parquet(EXT))
+    with pytest.raises(KeyError, match="preregist"):
+        run_validation(daily_store, legacy_market, reg, pd.read_parquet(EXT), version="vT")
+    preregister_validation(reg, daily_store, legacy_market, version="vT")
+    out = run_validation(daily_store, legacy_market, reg, pd.read_parquet(EXT), version="vT")
+    done = reg.table().query("status == 'done'").set_index("name")
+    assert all(done.loc[f"cboe_{n}-vT", "passed"] == out.loc[n, "passed"] for n in out.index)
     assert set(out.index) == set(THRESHOLDS)
     t = reg.table()
     assert (t.groupby("name").status.apply(set) == {"pending", "done"}).all()

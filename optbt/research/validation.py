@@ -48,8 +48,8 @@ def monthly_expiry_rolls(store, start=None, end=None) -> RollDates:
 
 
 def replicate(name: str, store, market, start=None, end=None):
-    legs, base = SPECS[name]
-    s = Strategy("SPY", monthly_expiry_rolls(store, start, end), legs, FromSchedule(), Contracts(1), costs=ZERO)
+    base = SPECS[name][1]
+    s = Strategy("SPY", monthly_expiry_rolls(store, start, end), SPECS[name][0], FromSchedule(), Contracts(1), costs=ZERO)
     res = run(s, store, market)
     r = res.daily.ret.groupby(res.daily.index.normalize()).sum()
     spy, cash = benchmark(market, r.index)
@@ -71,17 +71,27 @@ def compare(replica: pd.Series, index_level: pd.Series) -> dict:
                 n_only_index=int(len(ir.index.difference(replica.index))))
 
 
-def run_validation(store, market, registry, indexes: pd.DataFrame, version: str = "v1") -> pd.DataFrame:
+def _strategy(name: str, store) -> Strategy:
+    return Strategy("SPY", monthly_expiry_rolls(store), SPECS[name][0], FromSchedule(), Contracts(1), costs=ZERO)
+
+
+def preregister_validation(registry, store, market, version: str) -> list[dict]:
     """Registry names are cboe_<INDEX>-<version>: a re-run after a code fix is a new registration, the old one stays."""
+    return [registry.preregister(f"cboe_{name}-{version}", _strategy(name, store), market=market, store=store,
+                                 hypothesis=f"SPY replica tracks the CBOE {name} index",
+                                 criteria={"corr_monthly": [">=", corr_min], "abs_ann_ret_diff": ["<=", ANN_DIFF]})
+            for name, corr_min in THRESHOLDS.items()]
+
+
+def run_validation(store, market, registry, indexes: pd.DataFrame, version: str) -> pd.DataFrame:
+    missing = [n for n in THRESHOLDS if registry.pending(f"cboe_{n}-{version}") is None]
+    if missing:
+        raise KeyError(f"not preregistered for {version}: {missing}; run preregister_validation first")
     rows = {}
     for name, corr_min in THRESHOLDS.items():
-        legs, base = SPECS[name]
-        s = Strategy("SPY", monthly_expiry_rolls(store), legs, FromSchedule(), Contracts(1), costs=ZERO)
-        registry.preregister(f"cboe_{name}-{version}", s, f"SPY replica tracks the CBOE {name} index",
-                             {"corr_monthly": f">= {corr_min}", "abs_ann_ret_diff": f"<= {ANN_DIFF}"})
         r, res = replicate(name, store, market)
         c = compare(r, indexes[name].dropna())
-        passed = bool(c["corr_monthly"] >= corr_min and abs(c["ann_ret_diff"]) <= ANN_DIFF)
-        registry.complete(f"cboe_{name}-{version}", s, res, c, passed=passed)
+        c["abs_ann_ret_diff"] = abs(c["ann_ret_diff"])
+        passed = registry.complete(f"cboe_{name}-{version}", res, c)["passed"]
         rows[name] = dict(c, passed=passed, corr_min=corr_min)
     return pd.DataFrame(rows).T
