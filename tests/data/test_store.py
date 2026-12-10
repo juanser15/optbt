@@ -1,0 +1,54 @@
+import numpy as np
+import pandas as pd
+import pytest
+
+from optbt.data.store import ChainStore
+
+
+@pytest.fixture(scope="module")
+def store(store_root, tmp_path_factory):
+    return ChainStore(str(store_root), clock="daily", cache_dir=str(tmp_path_factory.mktemp("cache")))
+
+
+def test_calendar_and_version(store):
+    assert len(store.calendar) == 2879
+    assert store.calendar[0] == pd.Timestamp("2012-03-01 15:30")
+    assert len(store.data_version) == 12
+
+
+def test_pick_matches_study(store, spyth_root):
+    R = pd.read_csv(spyth_root / "rolls.csv")
+    R = R[(R.td >= "2012-01-01") & (R.td <= "2019-12-31")]
+    assert len(R) == 93  # plan said 92; rolls.csv has 93 roll dates in 2012-2019
+    hits = sum(store.pick(pd.Timestamp(f"{r.td} 15:30"), r.exp, "P", -0.10) == r.K_P10 for r in R.itertuples())
+    assert hits >= len(R) - 2
+
+
+def test_pick_none_when_no_two_sided_quote(store):
+    assert store.pick(pd.Timestamp("2015-03-02 15:30"), "2099-01-01", "P", -0.10) is None
+    assert store.pick(pd.Timestamp("2015-03-01 15:30"), "2015-06-19", "P", -0.10) is None  # not a snapshot
+
+
+def test_series_cache_roundtrip(store):
+    a = store.series("2016-01-15", "P", 186.0)
+    assert store.calendar[a.idx[0]] <= pd.Timestamp("2015-11-02 15:30")  # listed before the roll that bought it
+    assert np.all(np.diff(a.idx) == 1) and store.calendar[a.idx[-1]] == pd.Timestamp("2016-01-15 15:30")
+    fresh = ChainStore(store.root, clock="daily", cache_dir=store.cache_dir)
+    b = fresh.series("2016-01-15", "P", 186.0)
+    assert fresh.cache_hits == 1
+    for f in ("idx", "mid", "spr", "iv", "delta", "gamma", "vega", "theta", "bid", "stale_days", "stub"):
+        assert np.array_equal(getattr(a, f), getattr(b, f), equal_nan=True), f
+
+
+def test_series_missing_contract_is_none(store):
+    assert store.series("2016-01-15", "P", 186.25) is None
+
+
+def test_tenor_helpers(store):
+    ts = pd.Timestamp("2015-03-02 15:30")
+    ex = store.expiries(ts)
+    assert ex == sorted(ex) and all(e >= "2015-03-02" for e in ex)
+    e35 = store.nearest_monthly(ts, 35)
+    assert (pd.Timestamp(e35) - ts.normalize()).days >= 35
+    assert all((pd.Timestamp(e) - ts.normalize()).days < 35 for e in ex if e < e35)
+    assert store.target_dte(ts, 91, ex) == min(ex, key=lambda e: abs((pd.Timestamp(e) - ts.normalize()).days - 91))

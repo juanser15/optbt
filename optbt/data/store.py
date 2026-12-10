@@ -1,0 +1,183 @@
+"""In-memory chain store: per-day selection slices and cached, cleaned per-contract series."""
+from __future__ import annotations
+
+from dataclasses import dataclass, fields
+from pathlib import Path
+
+import duckdb
+import numpy as np
+import pandas as pd
+
+from optbt.data.clean import clean_contract
+from optbt.data.manifest import data_version, read_manifests
+
+PICK_MAX_REL_SPREAD, PICK_MAX_ABS_SPREAD = 0.9, 0.20
+
+
+@dataclass
+class ContractSeries:
+    """Cleaned series of one contract on the clock calendar; idx are contiguous calendar positions."""
+    idx: np.ndarray
+    mid: np.ndarray
+    spr: np.ndarray
+    iv: np.ndarray
+    delta: np.ndarray
+    gamma: np.ndarray
+    vega: np.ndarray
+    theta: np.ndarray
+    bid: np.ndarray
+    stub: np.ndarray
+    stale_days: np.ndarray
+
+    def at(self, i: int) -> int:
+        """array position for calendar position i, or -1 if outside the series window"""
+        k = i - int(self.idx[0]) if len(self.idx) else -1
+        return k if 0 <= k < len(self.idx) else -1
+
+
+class ChainStore:
+    """Loads one clock of one underlying into numpy arrays.
+
+    Rows with ask <= 0 (no quote) are excluded, as in the studies. Keys and crossed quotes are validated on load.
+    pick(): among the day's rows on (expiry, type) with bid > 0, delta != 0 and (spr/mid < 0.9 or spr < 0.20),
+    the strike whose vendor delta is closest to the target; ties go to the lower strike.
+    """
+
+    def __init__(self, root: str, clock: str = "daily", cache_dir: str | None = None, underlying: str = "SPY"):
+        self.root, self.clock, self.underlying = str(root), clock, underlying
+        part = Path(root) / f"underlying={underlying}" / f"clock={clock}"
+        self.data_version = data_version(read_manifests(part))
+        self.cache_dir = cache_dir
+        self.cache_hits = 0
+        df = self._load(part)
+        self.calendar = pd.DatetimeIndex(np.unique(df["ts"].values), name="ts")
+        self._ts_i = np.searchsorted(self.calendar.values, df["ts"].values).astype(np.int32)
+        self._exp_codes, exp_i = np.unique(df["expiry"].values, return_inverse=True)
+        self._exp_i = exp_i.astype(np.int32)
+        self._type = (df["type"].values == "C").astype(np.int8)  # 1 call, 0 put
+        for c in ("strike", "bid", "ask", "iv", "delta", "gamma", "vega", "theta"):
+            setattr(self, "_" + c, df[c].to_numpy(dtype=np.float64))
+        self._validate()
+        # per-day selection groups: rows are sorted by (ts, expiry, type, strike)
+        key = (self._ts_i.astype(np.int64) * len(self._exp_codes) + self._exp_i) * 2 + self._type
+        brk = np.flatnonzero(np.r_[True, key[1:] != key[:-1], True])
+        self._grp = {int(key[s]): (int(s), int(e)) for s, e in zip(brk[:-1], brk[1:])}
+        # per-day expiries
+        dk = self._ts_i.astype(np.int64) * len(self._exp_codes) + self._exp_i
+        u = np.unique(dk)
+        self._day_exps: dict[int, list[str]] = {}
+        for t, e in zip(u // len(self._exp_codes), u % len(self._exp_codes)):
+            self._day_exps.setdefault(int(t), []).append(str(self._exp_codes[e]))
+        # per-contract rows
+        self._ck = np.lexsort((self._ts_i, self._strike, self._type, self._exp_i))
+        ce, ct, cs = self._exp_i[self._ck], self._type[self._ck], self._strike[self._ck]
+        chg = (ce[1:] != ce[:-1]) | (ct[1:] != ct[:-1]) | (cs[1:] != cs[:-1])
+        cb = np.flatnonzero(np.r_[True, chg, True])
+        self._contract = {(str(self._exp_codes[ce[s]]), "C" if ct[s] else "P", float(cs[s])): (int(s), int(e))
+                          for s, e in zip(cb[:-1], cb[1:])}
+        self._series: dict[tuple, ContractSeries | None] = {}
+
+    def _load(self, part: Path) -> pd.DataFrame:
+        c = duckdb.connect()
+        c.execute("SET enable_progress_bar=false")
+        return c.execute(f"""SELECT ts, expiry, type, strike, bid, ask, iv, delta, gamma, vega, theta
+            FROM read_parquet('{part}/*/part.parquet') WHERE ask > 0 ORDER BY ts, expiry, type, strike""").df()
+
+    def _validate(self) -> None:
+        bad = self._bid > self._ask
+        if bad.any():
+            raise ValueError(f"crossed quotes in store: {int(bad.sum())} rows")
+        same = ((self._ts_i[1:] == self._ts_i[:-1]) & (self._exp_i[1:] == self._exp_i[:-1])
+                & (self._type[1:] == self._type[:-1]) & (self._strike[1:] == self._strike[:-1]))
+        if same.any():
+            raise ValueError(f"duplicate keys in store: {int(same.sum())} rows")
+
+    # ---- calendar / tenor -------------------------------------------------------------------------------------
+    def ts_index(self, ts) -> int:
+        """calendar position of ts, or -1 if ts is not a snapshot"""
+        i = int(np.searchsorted(self.calendar.values, np.datetime64(pd.Timestamp(ts))))
+        return i if i < len(self.calendar) and self.calendar[i] == pd.Timestamp(ts) else -1
+
+    def expiries(self, ts) -> list[str]:
+        return list(self._day_exps.get(self.ts_index(ts), []))
+
+    def nearest_monthly(self, ts, min_dte: int) -> str | None:
+        """nearest listed expiry with >= min_dte calendar days (the store lists monthly and roll expiries)"""
+        d = pd.Timestamp(ts).normalize()
+        ok = [e for e in self.expiries(ts) if (pd.Timestamp(e) - d).days >= min_dte]
+        return ok[0] if ok else None
+
+    def target_dte(self, ts, dte: int, candidates: list[str]) -> str | None:
+        d = pd.Timestamp(ts).normalize()
+        return min(candidates, key=lambda e: abs((pd.Timestamp(e) - d).days - dte)) if candidates else None
+
+    # ---- selection --------------------------------------------------------------------------------------------
+    def _slice(self, ts, expiry: str, type: str) -> tuple[int, int] | None:
+        i = self.ts_index(ts)
+        e = int(np.searchsorted(self._exp_codes, expiry))
+        if i < 0 or e >= len(self._exp_codes) or self._exp_codes[e] != expiry:
+            return None
+        return self._grp.get((i * len(self._exp_codes) + e) * 2 + (1 if type == "C" else 0))
+
+    def _eligible(self, s: int, e: int) -> np.ndarray:
+        bid, ask, dl = self._bid[s:e], self._ask[s:e], self._delta[s:e]
+        mid, spr = (bid + ask) / 2.0, ask - bid
+        with np.errstate(divide="ignore", invalid="ignore"):
+            return (bid > 0) & (dl != 0) & ((spr / mid < PICK_MAX_REL_SPREAD) | (spr < PICK_MAX_ABS_SPREAD))
+
+    def pick(self, ts, expiry: str, type: str, delta: float) -> float | None:
+        sl = self._slice(ts, expiry, type)
+        if sl is None:
+            return None
+        s, e = sl
+        ok = self._eligible(s, e)
+        if not ok.any():
+            return None
+        dist = np.where(ok, np.abs(self._delta[s:e] - delta), np.inf)
+        return float(self._strike[s + int(np.argmin(dist))])
+
+    def pick_moneyness(self, ts, expiry: str, type: str, k_over_s: float, spot: float) -> float | None:
+        sl = self._slice(ts, expiry, type)
+        if sl is None:
+            return None
+        s, e = sl
+        ok = self._eligible(s, e)
+        if not ok.any():
+            return None
+        dist = np.where(ok, np.abs(self._strike[s:e] / spot - k_over_s), np.inf)
+        return float(self._strike[s + int(np.argmin(dist))])
+
+    # ---- series -----------------------------------------------------------------------------------------------
+    def series(self, expiry: str, type: str, strike: float) -> ContractSeries | None:
+        key = (expiry, type, float(strike))
+        if key in self._series:
+            return self._series[key]
+        path = None
+        if self.cache_dir:
+            path = Path(self.cache_dir) / self.data_version / f"{expiry}_{type}_{strike:g}.npz"
+            if path.exists():
+                with np.load(path) as z:
+                    cs = ContractSeries(**{f.name: z[f.name] for f in fields(ContractSeries)})
+                self.cache_hits += 1
+                self._series[key] = cs
+                return cs
+        cs = self._build(key)
+        if cs is not None and path is not None:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            np.savez(path, **{f.name: getattr(cs, f.name) for f in fields(ContractSeries)})
+        self._series[key] = cs
+        return cs
+
+    def _build(self, key: tuple) -> ContractSeries | None:
+        se = self._contract.get(key)
+        if se is None:
+            return None
+        r = self._ck[se[0]:se[1]]
+        df = pd.DataFrame({"ts": self.calendar.values[self._ts_i[r]], "expiry": key[0], "bid": self._bid[r],
+                           "ask": self._ask[r], "iv": self._iv[r], "delta": self._delta[r], "gamma": self._gamma[r],
+                           "vega": self._vega[r], "theta": self._theta[r]})
+        out = clean_contract(df, self.calendar)
+        idx = np.searchsorted(self.calendar.values, out.index.values).astype(np.int32)
+        return ContractSeries(idx=idx, **{c: out[c].to_numpy(dtype=np.float64) for c in
+                                          ("mid", "spr", "iv", "delta", "gamma", "vega", "theta", "bid")},
+                              stub=out["stub"].to_numpy(dtype=bool), stale_days=out["stale_days"].to_numpy(np.int32))
