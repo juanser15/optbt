@@ -61,12 +61,13 @@ def test_expiry_settlement(daily_store, legacy_market):
 
 
 def test_early_exercise_flag(daily_store, legacy_market):
-    # short 35-delta April call sold 2013-01-02 (SPY ~146), SPY rallies through the 2013-03-15 ex-dividend date
+    # short 35-delta April call sold 2013-01-02 (SPY ~146) is deep ITM before the 2013-03-15 ex-dividend date:
+    # its time value (0.035) is below the dividend (0.694), so it is assigned at intrinsic on 2013-03-14
     sched = RollDates(("2013-01-02", "2013-04-01"), ("2013-04-20", "2013-07-20"))
     res = run(_strat((Leg("C", delta=0.35, qty=-1),), sched), daily_store, legacy_market)
-    ev = res.events[res.events.kind == "early_exercise_risk"]
-    assert len(ev) >= 1 and ev.ts.iloc[0] == pd.Timestamp("2013-03-15 15:30")
-    assert res.qa["early_exercise_flags"] == len(ev)
+    ex = res.events[res.events.kind == "early_exercise"]
+    assert list(ex.ts) == [pd.Timestamp("2013-03-14 15:30")] and res.qa["early_exercises"] == 1
+    assert res.qa["early_exercise_flags"] == (res.events.kind == "early_exercise_risk").sum()
 
 
 def test_meta_tracks_market_inputs_and_run_options(daily_store, legacy_market, store_root, rolls):

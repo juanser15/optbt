@@ -17,6 +17,7 @@ class LegPos:
     target: float | None          # entry delta target (None when selected by strike / moneyness)
     series: ContractSeries
     spec_i: int                   # index of the Leg in Strategy.legs
+    exercised: bool = False       # closed at intrinsic before an ex-dividend date (American call)
 
     def mark(self, i: int) -> float:
         k = self.series.at(i)
@@ -44,5 +45,6 @@ class Book:
             return 0.0
         v = 0.0
         for p in self.legs:
-            v += p.qty * 100.0 * p.mark(i)
+            if not p.exercised:
+                v += p.qty * 100.0 * p.mark(i)
         return v

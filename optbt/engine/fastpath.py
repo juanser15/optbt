@@ -53,6 +53,8 @@ class _Static(_Run):
 
         def close(book, i, reason):
             for j, p in enumerate(book.legs):
+                if p.exercised:
+                    continue
                 k = p.series.at(i)
                 spr = float(p.series.spr[k]) if k >= 0 else np.nan
                 mid = float(p.series.mid[k]) if k >= 0 else np.nan
@@ -85,24 +87,49 @@ class _Static(_Run):
             self.notional[i0 + 1:i1 + 1] = book.notional
             for j, p in enumerate(book.legs):
                 cs, k0 = p.series, p.series.at(i0)
-                kk = k0 + (last_marked - i0)
+                # American call exercised/assigned at the last snapshot before an ex-date (same rule as the loop)
+                ex_i = None
+                if p.type == "C":
+                    hi = min(i1, i_set if i_set is not None else i1 + 1) - 1
+                    for x in (div_idx - 1)[(div_idx - 1 > i0) & (div_idx - 1 <= hi)]:
+                        kx = cs.at(int(x))
+                        if kx < 0:
+                            continue
+                        mid_x, intr_x, D = float(cs.mid[kx]), max(self.spot[x] - p.strike, 0.0), self.div_at[int(x) + 1]
+                        if intr_x > 0 and mid_x - intr_x < D:
+                            ex_i, ex_intr, ex_mid, ex_D = int(x), intr_x, mid_x, D
+                            break
+                lm = ex_i if ex_i is not None else last_marked
+                kk = k0 + (lm - i0)
                 m = cs.mid[k0:kk + 1] * 100.0
-                pnl[j, i0 + 1:last_marked + 1] += np.diff(m)
-                delta[j, i0:last_marked + 1] = cs.delta[k0:kk + 1] * 100.0
-                stale[j] += int((cs.stale_days[k0:kk + 1] > 0).sum())
-                sd = cs.stale_days[k0:kk + 1]
+                if ex_i is not None:
+                    m[-1] = 100.0 * ex_intr
+                pnl[j, i0 + 1:lm + 1] += np.diff(m)
+                delta[j, i0:lm + 1] = cs.delta[k0:kk + 1] * 100.0
+                end = lm - 1 if ex_i is not None else lm   # marks the loop counts for this leg
+                kc = k0 + (end - i0)
+                stale[j] += int((cs.stale_days[k0:kc + 1] > 0).sum())
+                sd = cs.stale_days[k0:kc + 1]
                 for off in np.flatnonzero(sd > 0):  # thresholded by max_stale at combine time (not in the cache key)
                     breaches[j].append((i0 + int(off), int(sd[off]), f"{p.type}{p.strike:g} {p.expiry} stale {int(sd[off])}"))
-                stub[j] += int(cs.stub[k0:kk + 1].sum())
-                seg = div_idx[(div_idx >= i0) & (div_idx <= last_marked)]
-                if p.type == "C" and len(seg):
-                    flags[j] += [(int(i), f"short ITM call {p.strike:g} {p.expiry} over ex-div")
-                                 for i in seg[self.spot[seg] > p.strike]]
+                stub[j] += int(cs.stub[k0:kc + 1].sum())
+                if p.type == "C":
+                    xs = (div_idx - 1)[(div_idx - 1 >= i0) & (div_idx - 1 <= min(end, i1 - 1))]
+                    flags[j] += [(int(x), f"short ITM call {p.strike:g} {p.expiry} held over ex-div")
+                                 for x in xs[self.spot[xs] > p.strike]]
                 if p.type == "P":
                     dte = (pd.Timestamp(book.expiry) - self.cal_days[i0:last_marked + 1]).days.values
                     hit = np.flatnonzero((dte <= 7) & (p.strike > 1.05 * self.spot[i0:last_marked + 1])) + i0
                     flags[j] += [(int(i), f"short deep ITM put {p.strike:g} {p.expiry} near expiry") for i in hit]
-                if i_set is not None:
+                if ex_i is not None:
+                    p.exercised = True
+                    delta[j, ex_i:i1 + 1] = 0.0
+                    trades.append((ex_i, j, p.expiry, p.type, p.strike, -1, ex_intr, 0.0, 0.0, "exercise",
+                                   int(cs.stale_days[cs.at(ex_i)])))
+                    self.event(ex_i, "early_exercise", f"C{p.strike:g} {p.expiry} ITM {ex_intr:.2f}, time value "
+                                                       f"{ex_mid - ex_intr:.3f} < div {ex_D:.3f}")
+                    self.qa["early_exercises"] = self.qa.get("early_exercises", 0) + 1
+                elif i_set is not None:
                     S = self.spot[i_set]
                     if not np.isfinite(S):
                         ok = np.flatnonzero(np.isfinite(self.spot[:i_set + 1]))
@@ -132,7 +159,8 @@ class _Static(_Run):
         self.book_delta = q @ U.delta
         self.notional = U.notional.copy()
         self.events = list(U.events)
-        self.qa.update({k: v for k, v in U.qa.items() if k in ("skipped_rolls", "expiry_settles", "own_delta_picks")})
+        self.qa.update({k: v for k, v in U.qa.items() if k in ("skipped_rolls", "expiry_settles", "own_delta_picks",
+                                                                     "early_exercises")})
         self.qa["stale_marks"], self.qa["stub_marks"] = int(U.stale.sum()), int(U.stub.sum())
         fl = [(self.cal[i], "early_exercise_risk", d) for j in range(len(q)) if q[j] < 0 for i, d in U.flags[j]]
         br = [(self.cal[i], "stale_breach", d) for j in range(len(q)) for i, n, d in U.extra["breaches"][j]

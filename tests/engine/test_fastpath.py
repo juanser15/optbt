@@ -70,9 +70,10 @@ def test_fastpath_flags_match_loop(daily_store, legacy_market):
     sched = RollDates(("2013-01-02", "2013-04-01"), ("2013-04-20", "2013-07-20"))
     s = Strategy("SPY", sched, (Leg("C", delta=0.35, qty=-1),), FromSchedule(), Contracts(1))
     a, b = run(s, daily_store, legacy_market, engine="loop"), run_static(s, daily_store, legacy_market)
-    ka, kb = (x.events[x.events.kind == "early_exercise_risk"] for x in (a, b))
-    assert list(ka.ts) == list(kb.ts) and len(ka) >= 1
-    assert a.qa["early_exercise_flags"] == b.qa["early_exercise_flags"]
+    ka, kb = (x.events[x.events.kind.isin(["early_exercise", "early_exercise_risk"])] for x in (a, b))
+    pd.testing.assert_frame_equal(ka.reset_index(drop=True), kb.reset_index(drop=True))
+    assert len(ka) >= 1 and a.qa["early_exercise_flags"] == b.qa["early_exercise_flags"]
+    assert a.qa["early_exercises"] == b.qa["early_exercises"] == 1
     assert a.qa["stale_marks"] == b.qa["stale_marks"] and a.qa["stub_marks"] == b.qa["stub_marks"]
 
 

@@ -50,7 +50,8 @@ def unsupported(s: Strategy) -> list[str]:
     return out
 
 
-EVENT_ORDER = ("skip_roll", "roll_moved", "expiry_settle", "keep", "own_delta_pick", "roll", "trigger", "restrike_skipped",
+EVENT_ORDER = ("skip_roll", "roll_moved", "expiry_settle", "early_exercise", "keep", "own_delta_pick", "roll", "trigger",
+               "restrike_skipped",
                "early_exercise_risk", "stale_breach")
 
 
@@ -205,6 +206,8 @@ class _Run:
         c = 0.0
         sf = self.s.costs.spread_frac
         for p in book.legs:
+            if p.exercised:
+                continue
             k = p.series.at(i)
             spr = float(p.series.spr[k]) if k >= 0 else np.nan
             mid = float(p.series.mid[k]) if k >= 0 else np.nan
@@ -225,6 +228,8 @@ class _Run:
             S = self.spot[ok[-1]] if len(ok) else np.nan
         v = 0.0
         for p in book.legs:
+            if p.exercised:
+                continue
             intr = max(p.strike - S, 0.0) if p.type == "P" else max(S - p.strike, 0.0)
             v += p.qty * 100.0 * intr
             self.ledger.append((self.cal[i], p.expiry, p.type, p.strike, -p.qty, intr, 0.0, 0.0, "expiry", 0))
@@ -236,10 +241,35 @@ class _Run:
     def event(self, i, kind: str, detail: str = ""):
         self.events.append((self.cal[i] if i is not None else pd.NaT, kind, detail))
 
-    def flags(self, book: Book, i: int) -> None:
+    def exercise_calls(self, book: Book, i: int, v: float) -> tuple[float, float]:
+        """At the last snapshot before an ex-dividend date, an ITM call whose time value is below the dividend is
+        exercised (long) or assigned (short) at intrinsic. Returns (book value with those legs at intrinsic, book value
+        without them)."""
+        D, S = self.div_at[i + 1], self.spot[i]
+        out = v
+        for p in book.legs:
+            if p.exercised or p.type != "C":
+                continue
+            k = p.series.at(i)
+            if k < 0:
+                continue
+            mid, intr = float(p.series.mid[k]), max(S - p.strike, 0.0)
+            if intr > 0 and mid - intr < D:
+                v += p.qty * 100.0 * (intr - mid)
+                out += p.qty * 100.0 * (intr - mid) - p.qty * 100.0 * intr
+                p.exercised = True
+                self.ledger.append((self.cal[i], p.expiry, p.type, p.strike, -p.qty, intr, 0.0, 0.0, "exercise",
+                                    int(p.series.stale_days[k])))
+                self.event(i, "early_exercise", f"C{p.strike:g} {p.expiry} ITM {intr:.2f}, time value {mid - intr:.3f} < div {D:.3f}")
+                self.qa["early_exercises"] = self.qa.get("early_exercises", 0) + 1
+        return v, out
+
+    def flags(self, book: Book, i: int, closing: bool = False) -> None:
         if book.settled:
             return
         for p in book.legs:
+            if p.exercised:
+                continue
             k = p.series.at(i)
             if k >= 0:
                 self.qa["stale_marks"] += int(p.series.stale_days[k] > 0)
@@ -248,10 +278,10 @@ class _Run:
                     self.qa["staleness_breaches"] += 1
                     self.event(i, "stale_breach", f"{p.type}{p.strike:g} {p.expiry} stale {int(p.series.stale_days[k])}")
         S = self.spot[i]
-        if i in self.div_at:
+        if (i + 1) in self.div_at and not closing:  # decision time: the last snapshot before the ex-date
             for p in book.legs:
-                if p.type == "C" and p.qty < 0 and S > p.strike:
-                    self.event(i, "early_exercise_risk", f"short ITM call {p.strike:g} {p.expiry} over ex-div")
+                if p.type == "C" and p.qty < 0 and not p.exercised and S > p.strike:
+                    self.event(i, "early_exercise_risk", f"short ITM call {p.strike:g} {p.expiry} held over ex-div")
                     self.qa["early_exercise_flags"] += 1
         dte = book.exp_n - self.day_n[i]
         if dte <= 7:
@@ -266,12 +296,15 @@ class _Run:
         d = 0.0
         if self.s.hedge.delta == "chain":
             for p in book.legs:
-                d += p.qty * 100.0 * p.field("delta", i)
+                if not p.exercised:
+                    d += p.qty * 100.0 * p.field("delta", i)
         else:  # "bs": own Black-Scholes delta from the vendor IV
             day = self.cal_days[i]
             T = max((pd.Timestamp(book.expiry) + pd.Timedelta(16, "h") - self.cal[i]).total_seconds(), 0.0) / (365 * 86400)
             r, q = self.mkt.rate(day), self.mkt.qyield(day)
             for p in book.legs:
+                if p.exercised:
+                    continue
                 g = bs_greeks(self.spot[i], p.strike, T, p.field("iv", i), r, q, p.type)
                 d += p.qty * 100.0 * float(g["delta"])
         return d if np.isfinite(d) else 0.0
@@ -360,7 +393,11 @@ class _Run:
                 if book.settled:
                     continue
                 v = book.value(i)
+                v_after = v
+                if i < i1 and (i + 1) in self.div_at:
+                    v, v_after = self.exercise_calls(book, i, v)
                 self.opt_pnl[i] += v - v_prev
+                v = v_after
                 if i < i1 and trig_rules and not book.settled:
                     fired = evaluate_triggers(self, i, self.s.rules, self.row(i), book=book, value=v)
                     if fired is not None:
@@ -373,7 +410,7 @@ class _Run:
                             book.entry_val = v
                             self.last_reset = int(self.day_n[i])
                             self.event(i, "trigger", fired)
-                self.flags(book, i)
+                self.flags(book, i, closing=(i == i1))
                 self.book_delta[i] = self.delta_shares(book, i)
                 v_prev = v
         if self.close_at_end and self.book is not None and not self.book.settled:
