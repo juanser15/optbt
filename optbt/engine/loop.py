@@ -50,13 +50,16 @@ def held_into(ledger: pd.DataFrame, index: pd.DatetimeIndex) -> pd.Series:
     i.e. when the snapshot's P&L comes from a position. Engine-agnostic: read from the ledger."""
     out = np.zeros(len(index), bool)
     if len(ledger):
-        L = ledger.sort_values("ts", kind="stable").reset_index(drop=True)
-        key = L.expiry.astype(str) + "|" + L.type.astype(str) + "|" + L.strike.astype(str)
-        is_open = L.qty.groupby(key).cumsum().abs() > 1e-9
-        was_open = is_open.groupby(key).shift(1, fill_value=False).astype(bool)
-        n_open = (is_open.astype(int) - was_open.astype(int)).cumsum().to_numpy()
+        L = ledger.sort_values("ts", kind="stable")
+        qty = L.qty.to_numpy(np.float64)
+        pos, n_open, counts = {}, 0, np.empty(len(L), np.int64)
+        for j, key in enumerate(zip(L.expiry.to_numpy(), L.type.to_numpy(), L.strike.to_numpy())):
+            before = abs(pos.get(key, 0.0)) > 1e-9
+            pos[key] = pos.get(key, 0.0) + qty[j]
+            n_open += int(abs(pos[key]) > 1e-9) - int(before)
+            counts[j] = n_open
         k = np.searchsorted(L.ts.to_numpy(dtype="datetime64[ns]"), index.to_numpy(dtype="datetime64[ns]"), "left")
-        out = np.where(k > 0, n_open[np.maximum(k - 1, 0)] > 0, False)
+        out = np.where(k > 0, counts[np.maximum(k - 1, 0)] > 0, False)
     return pd.Series(out, index=index, name="in_position")
 
 def unsupported(s: Strategy) -> list[str]:
