@@ -45,6 +45,20 @@ def code_version(pkg: Path | None = None) -> str:
     return _package_version() if pkg is None else _git_version(Path(pkg))
 
 
+def held_into(ledger: pd.DataFrame, index: pd.DatetimeIndex) -> pd.Series:
+    """True at a snapshot when an option position was held into it (open after every trade before that snapshot),
+    i.e. when the snapshot's P&L comes from a position. Engine-agnostic: read from the ledger."""
+    out = np.zeros(len(index), bool)
+    if len(ledger):
+        L = ledger.sort_values("ts", kind="stable").reset_index(drop=True)
+        key = L.expiry.astype(str) + "|" + L.type.astype(str) + "|" + L.strike.astype(str)
+        is_open = L.qty.groupby(key).cumsum().abs() > 1e-9
+        was_open = is_open.groupby(key).shift(1, fill_value=False).astype(bool)
+        n_open = (is_open.astype(int) - was_open.astype(int)).cumsum().to_numpy()
+        k = np.searchsorted(L.ts.to_numpy(dtype="datetime64[ns]"), index.to_numpy(dtype="datetime64[ns]"), "left")
+        out = np.where(k > 0, n_open[np.maximum(k - 1, 0)] > 0, False)
+    return pd.Series(out, index=index, name="in_position")
+
 def unsupported(s: Strategy) -> list[str]:
     """Spec fields that are accepted by the dataclasses but not wired into the engine yet."""
     out = []
@@ -478,9 +492,10 @@ class _Run:
                     config_hash=self.s.config_hash(), code_version=code_version(), close_at_end=self.close_at_end,
                     clock=self.store.clock, start=str(self.cal[sl][0]) if len(daily) else None,
                     end=str(self.cal[self.i_end]))
-        extra = {"book_delta_shares": pd.Series(self.book_delta[sl], index=daily.index),
-                 "hedge_shares": pd.Series(getattr(self, "hedge_shares", np.zeros(len(self.cal)))[sl], index=daily.index)}
         ledger = self.ledger if isinstance(self.ledger, pd.DataFrame) else pd.DataFrame(self.ledger, columns=list(LEDGER_COLS))
+        extra = {"book_delta_shares": pd.Series(self.book_delta[sl], index=daily.index),
+                 "hedge_shares": pd.Series(getattr(self, "hedge_shares", np.zeros(len(self.cal)))[sl], index=daily.index),
+                 "in_position": held_into(ledger, daily.index)}
         self.qa.update({f"market_{k}": v for k, v in self.mkt.qa.items()})
         ev = pd.DataFrame(self.events, columns=list(EVENT_COLS))
         ev["_r"] = ev.kind.map({k: n for n, k in enumerate(EVENT_ORDER)}).fillna(len(EVENT_ORDER))

@@ -89,3 +89,14 @@ def test_staleness_breaches_flagged_identically(daily_store, legacy_market, roll
     a, b = run(s, daily_store, legacy_market, engine="loop"), run_static(s, daily_store, legacy_market)
     assert a.qa["staleness_breaches"] == b.qa["staleness_breaches"] == a.qa["stale_marks"] > 0
     assert (a.events.kind == "stale_breach").sum() == a.qa["staleness_breaches"]
+
+
+def test_in_position_matches_between_engines(daily_store, legacy_market):
+    sched = RollDates(("2015-03-02", "2015-09-01"), ("2015-04-17", "2015-10-16"))  # flat 2015-04-17 .. 2015-09-01
+    s = Strategy("SPY", sched, (Leg("P", delta=-0.10),), FromSchedule(), Contracts(1))
+    a, b = run(s, daily_store, legacy_market, engine="loop"), run(s, daily_store, legacy_market, engine="fast")
+    pa, pb = a.extra["in_position"], b.extra["in_position"]
+    pd.testing.assert_series_equal(pa, pb)
+    assert pa.dtype == bool and not pa.loc["2015-03-02"].any()  # nothing is held into the opening snapshot
+    assert pa.loc["2015-03-03":"2015-04-16"].all() and not pa.loc["2015-04-20":"2015-09-01"].any()
+    assert pa.loc["2015-09-02":"2015-10-15"].all()

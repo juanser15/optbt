@@ -39,3 +39,17 @@ def test_candidate_without_fit_data_is_excluded(cands, daily_store, legacy_marke
     wf = walk_forward(c, daily_store, legacy_market)
     early = wf.choices[wf.choices.test_start.dt.year < 2020]  # LATE starts 2019: no fit data before 2020
     assert (early.chosen != "LATE").all() and early.fit_LATE.isna().all()
+
+
+def _gappy(rolls):
+    keep = [(d, e) for d, e in zip(rolls.dates, rolls.expiries) if d < "2014-01-01" or d >= "2019-01-01"]
+    return RollDates(tuple(d for d, _ in keep), tuple(e for _, e in keep))
+
+
+def test_flat_days_are_not_scored(cands, daily_store, legacy_market, rolls):
+    # GAPPY holds puts in 2013 and from 2019: its flat 2014-2018 must not score ann_ret 0 against bleeding put books
+    c = dict(cands, GAPPY=Strategy("SPY", _gappy(rolls), (Leg("P", delta=-0.10),), FromSchedule(), Contracts(1)))
+    wf = walk_forward(c, daily_store, legacy_market, metric="ann_ret")
+    mid = wf.choices[(wf.choices.test_start.dt.year >= 2017) & (wf.choices.test_start.dt.year <= 2019)]
+    assert mid.fit_GAPPY.isna().all() and (mid.chosen != "GAPPY").all()
+    assert wf.held.GAPPY.loc["2015"].eq(False).all() and wf.held.GAPPY.loc["2020"].all()
