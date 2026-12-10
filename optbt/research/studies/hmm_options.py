@@ -141,7 +141,8 @@ def replay(res, cash: pd.Series, market=None, choice=None, side=None, a0: float 
     At roll j the account holds, until the next roll, one of: "opt" = the run's option book scaled to
     units = equity / unit notional (the unit book is what the strategy's sizing opens on 100 x spot, so Contracts(1)
     matches notional and Delta(1.0) matches dollar delta); "stock" = side_j x equity / spot shares of SPY (the
-    delta-one twin, long or short); "cash" = T-bills only. Free cash (equity - option value at mid - long stock value)
+    delta-one twin, long or short); "opt+stock" = both (e.g. a collar on 1x SPY); "cash" = T-bills only.
+    Free cash (equity - option value at mid - long stock value)
     earns the T-bill rate; short-sale proceeds earn nothing. Option costs come from the run's ledger (old book's
     closing costs on the old units, opening costs on the new); stock trades pay half the spot spread plus
     stock_per_share on the shares traded. Dividends: longs receive, shorts pay, on the ex-date snapshot. A call the
@@ -155,7 +156,7 @@ def replay(res, cash: pd.Series, market=None, choice=None, side=None, a0: float 
     side = [1] * len(open_ts) if side is None else list(side)
     if len(choice) != len(open_ts) or len(side) != len(open_ts):
         raise ValueError(f"choice/side need one entry per roll ({len(open_ts)}), got {len(choice)}/{len(side)}")
-    if market is None and any(c == "stock" for c in choice):
+    if market is None and any(c in ("stock", "opt+stock") for c in choice):
         raise ValueError("stock segments need market (spot, spread, dividends)")
     open_cost = opens.groupby("ts").cost.sum()
     other_cost = L[L.reason != "open"].groupby("ts").cost.sum()
@@ -183,10 +184,10 @@ def replay(res, cash: pd.Series, market=None, choice=None, side=None, a0: float 
         j = roll_of.get(ts)
         if j is not None:
             c = choice[j]
-            if c not in ("opt", "stock", "cash"):
-                raise ValueError(f"choice must be opt/stock/cash, got {c!r}")
-            k_new = (A / row.notional if compound else 1.0) if c == "opt" else 0.0
-            n_new = side[j] * (A / S[t] if compound else row.notional / S[t]) if c == "stock" else 0.0
+            if c not in ("opt", "stock", "cash", "opt+stock"):
+                raise ValueError(f"choice must be opt/stock/cash/opt+stock, got {c!r}")
+            k_new = (A / row.notional if compound else 1.0) if c in ("opt", "opt+stock") else 0.0
+            n_new = side[j] * (A / S[t] if compound else row.notional / S[t]) if c in ("stock", "opt+stock") else 0.0
             stock_cost = abs(n_new - n) * (half[t] + costs.stock_per_share)
             rolls.append(dict(ts=ts, choice=c, side=int(side[j]), equity=A, unit_notional=float(row.notional),
                               units=k_new, contracts=k_new * float(qty_open[ts]), shares=n_new, spot=float(S[t])))

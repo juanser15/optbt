@@ -98,3 +98,15 @@ def test_exercised_long_calls_become_shares_until_the_next_roll(daily_store, leg
     D = float(legacy_market.dividends.loc["2013-09-20"])
     gained = acct.iloc[-1] - acct.loc["2013-09-19"]
     assert gained == pytest.approx(shares * (sp[t_end] - sp[t_ex] + D), rel=1e-9)
+
+
+def test_opt_plus_stock_adds_both_legs(run_nodiv, legacy_market):
+    z = _zero(run_nodiv)
+    a_o, _ = replay(run_nodiv, z, legacy_market, choice=["opt"] * 3, compound=False, costs=FREE)
+    a_s, _ = replay(run_nodiv, z, legacy_market, choice=["stock"] * 3, compound=False, costs=FREE)
+    a_b, rolls = replay(run_nodiv, z, legacy_market, choice=["opt+stock"] * 3, compound=False, costs=FREE)
+    assert a_b.iloc[-1] - 1e5 == pytest.approx((a_o.iloc[-1] - 1e5) + (a_s.iloc[-1] - 1e5), rel=1e-12)
+    assert (rolls.units > 0).all() and (rolls.shares > 0).all()
+    acct, r2 = replay(run_nodiv, z, legacy_market, choice=["opt+stock"] * 3, costs=FREE)
+    assert r2.shares.iloc[0] == pytest.approx(1e5 / legacy_market.spot_series[r2.index[0]], rel=1e-12)
+    assert r2.units.iloc[0] == pytest.approx(1e5 / r2.unit_notional.iloc[0], rel=1e-12)

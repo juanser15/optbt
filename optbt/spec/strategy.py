@@ -48,7 +48,8 @@ class RollDates:
 @dataclass(frozen=True)
 class Leg:
     """One option leg, selected by exactly one of delta / moneyness (K/S) / strike.
-    qty: contracts (signed), or "zero_premium" = (premium of the 35-delta shorts) / (premium of the 10-delta longs)."""
+    qty: contracts (signed), or "zero_premium" = (premium of the 35-delta shorts) / (premium of the 10-delta longs),
+    or "gamma_neutral" = the long quantity that makes the book's vendor gamma 0 at entry (one such leg per book)."""
     type: str
     delta: float | None = None
     moneyness: float | None = None
@@ -61,8 +62,18 @@ class Leg:
         n = sum(x is not None for x in (self.delta, self.moneyness, self.strike))
         if n != 1:
             raise ValueError(f"Leg needs exactly one of delta/moneyness/strike, got {n}")
-        if isinstance(self.qty, str) and self.qty != "zero_premium":
-            raise ValueError(f"Leg.qty must be a number or 'zero_premium', got {self.qty!r}")
+        if isinstance(self.qty, str) and self.qty not in ("zero_premium", "gamma_neutral"):
+            raise ValueError(f"Leg.qty must be a number, 'zero_premium' or 'gamma_neutral', got {self.qty!r}")
+
+
+def check_gamma_neutral(legs) -> None:
+    """A gamma_neutral book has exactly one gamma_neutral leg, at least one numeric leg and no zero_premium leg."""
+    gn = sum(l.qty == "gamma_neutral" for l in legs)
+    if gn == 0:
+        return
+    if gn > 1 or not any(not isinstance(l.qty, str) for l in legs) or any(l.qty == "zero_premium" for l in legs):
+        raise ValueError("a gamma_neutral book needs exactly one gamma_neutral leg, at least one numeric leg and no "
+                         "zero_premium leg")
 
 
 @dataclass(frozen=True)
@@ -236,6 +247,7 @@ class Strategy:
         object.__setattr__(self, "rules", tuple(self.rules))
         if isinstance(self.tenor, FromSchedule) and not (isinstance(self.schedule, RollDates) and self.schedule.expiries):
             raise ValueError("FromSchedule tenor needs a RollDates schedule with expiries")
+        check_gamma_neutral(self.legs)
 
     def config_hash(self) -> str:
         return self._config_hash

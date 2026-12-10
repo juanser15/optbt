@@ -18,8 +18,8 @@ from optbt.engine.result import DAILY_COLS, EVENT_COLS, LEDGER_COLS, RunResult
 from optbt.engine.state import Book, LegPos
 from optbt.engine.triggers import evaluate_triggers, restrike
 from optbt.spec.rules import KeepIf, TRIGGERS
-from optbt.spec.strategy import (Budget, Contracts, Delta, FromSchedule, Premium, Vega, Monthly, NearestExpiry, NearestMonthly, RollDates, Strategy, TargetDTE,
-                                 TenorRule)
+from optbt.spec.strategy import (Budget, Contracts, Delta, FromSchedule, Monthly, NearestExpiry, NearestMonthly, Premium,
+                                 RollDates, Strategy, TargetDTE, TenorRule, Vega, check_gamma_neutral)
 
 
 def _git_version(here: Path) -> str:
@@ -216,10 +216,21 @@ class _Run:
         qn = [abs(qty_override[n_]) if (qty_override is not None and qty_override[n_] is not None)
               else (0.0 if isinstance(lg.qty, str) else abs(float(lg.qty))) for n_, (_, lg, _, _) in enumerate(picked)]
         num = sum(q_ * m for q_, (_, lg, _, _), m in zip(qn, picked, mids) if not isinstance(lg.qty, str))
-        den = sum(m for (_, lg, _, _), m in zip(picked, mids) if isinstance(lg.qty, str))
+        den = sum(m for (_, lg, _, _), m in zip(picked, mids) if lg.qty == "zero_premium")
+        gn_q = None
+        if any(lg.qty == "gamma_neutral" for _, lg, _, _ in picked):
+            check_gamma_neutral([lg for _, lg, _, _ in picked])
+            gam = [float(cs.gamma[cs.at(i)]) for _, _, _, cs in picked]
+            g_fixed = sum((qty_override[n_] if qty_override is not None and qty_override[n_] is not None else float(lg.qty)) * g_
+                          for n_, ((_, lg, _, _), g_) in enumerate(zip(picked, gam)) if lg.qty != "gamma_neutral")
+            g_leg = next(g_ for (_, lg, _, _), g_ in zip(picked, gam) if lg.qty == "gamma_neutral")
+            if not (np.isfinite(g_fixed) and np.isfinite(g_leg)) or abs(g_leg) < 1e-12:
+                self.open_fail = f"gamma_neutral: vendor gamma missing or ~0 on {expiry}"
+                return None
+            gn_q = -g_fixed / g_leg
         out = []
         for n_, ((j, lg, k, cs), m) in enumerate(zip(picked, mids)):
-            q = (num / den) if isinstance(lg.qty, str) else float(lg.qty)
+            q = gn_q if lg.qty == "gamma_neutral" else ((num / den) if lg.qty == "zero_premium" else float(lg.qty))
             if qty_override is not None and qty_override[n_] is not None:
                 q = qty_override[n_]
             out.append(LegPos(lg.type, float(k), expiry, q, lg.delta, cs, j))
