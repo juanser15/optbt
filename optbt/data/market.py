@@ -44,6 +44,8 @@ class MarketData:
         self.dividends.index = pd.to_datetime(self.dividends.index)
         self._close = pd.read_parquet(mk / "spy_close.parquet")["close"].astype(float)
         self._close.index = pd.to_datetime(self._close.index)
+        self.close_series = self._close          # daily close of the underlying (external stock bars)
+        self.rate_series = self._irx             # 3M T-bill, decimal
         agg = self._chain_spot(mk)
         self._cal = pd.DatetimeIndex(agg.index, name="ts")
         spot, spread = agg["s"].copy(), agg["sp"].copy()
