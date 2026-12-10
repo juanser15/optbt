@@ -132,7 +132,7 @@ class _Static(_Run):
         self.book_delta = q @ U.delta
         self.notional = U.notional.copy()
         self.events = list(U.events)
-        self.qa.update({k: v for k, v in U.qa.items() if k in ("skipped_rolls", "expiry_settles")})
+        self.qa.update({k: v for k, v in U.qa.items() if k in ("skipped_rolls", "expiry_settles", "own_delta_picks")})
         self.qa["stale_marks"], self.qa["stub_marks"] = int(U.stale.sum()), int(U.stub.sum())
         fl = [(self.cal[i], "early_exercise_risk", d) for j in range(len(q)) if q[j] < 0 for i, d in U.flags[j]]
         br = [(self.cal[i], "stale_breach", d) for j in range(len(q)) for i, n, d in U.extra["breaches"][j]

@@ -52,3 +52,13 @@ def test_option_cost_example():
 def test_stock_cost():
     assert stock_cost(-100, 0.02, Costs()) == pytest.approx(100 * (0.01 + 0.0035), abs=1e-12)
     assert stock_cost(100, 0.02, Costs(stock_half_spread=False)) == pytest.approx(0.35, abs=1e-12)
+
+
+def test_implied_vol_roundtrip():
+    from optbt.pricing.bs import implied_vol
+    vols = np.array([0.12, 0.2, 0.35, 0.8])
+    K = np.array([380.0, 400.0, 420.0, 300.0])
+    for cp in ("C", "P"):
+        px = bs_price(S, K, T, vols, R, Q, cp)
+        assert np.allclose(implied_vol(px, S, K, T, R, Q, cp), vols, atol=1e-8)
+    assert np.isnan(implied_vol(np.array([0.0]), S, np.array([400.0]), T, R, Q, "C"))[0]  # below intrinsic/zero

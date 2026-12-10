@@ -14,7 +14,7 @@ if OUT.exists():
     sys.exit(f"{OUT} exists: pick the next version")
 store, market = ChainStore("store", cache_dir="store/cache"), MarketData("store")
 idx = pd.read_parquet("store/external/cboe_indices-v1.parquet")
-out = run_validation(store, market, Registry("runs/registry.jsonl"), idx)
+out = run_validation(store, market, Registry("runs/registry.jsonl"), idx, version=OUT.name.rsplit("-", 1)[-1])
 OUT.mkdir(parents=True)
 out.to_csv(OUT / "results.csv")
 rep = pd.DataFrame({n: replicate(n, store, market)[0] for n in out.index})

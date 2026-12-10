@@ -169,6 +169,27 @@ class ChainStore:
         dist = np.where(ok, np.abs(self._delta[s:e] - delta), np.inf)
         return float(self._strike[s + int(np.argmin(dist))])
 
+    def pick_own_delta(self, ts, expiry: str, type: str, delta: float, spot: float, r: float, q: float) -> float | None:
+        """Delta pick from own Black-Scholes delta at the IV implied by each mid quote (for days whose vendor
+        greeks are missing). T counts to 16:00 on expiry, in years of 365 days."""
+        from optbt.pricing.bs import bs_greeks, implied_vol
+        sl = self._slice(ts, expiry, type)
+        if sl is None or not np.isfinite(spot):
+            return None
+        s, e = sl
+        ok = self._eligible(s, e, need_delta=False)
+        if not ok.any():
+            return None
+        K = self._strike[s:e][ok]
+        mid = (self._bid[s:e][ok] + self._ask[s:e][ok]) / 2.0
+        T = (pd.Timestamp(expiry) + pd.Timedelta(16, "h") - pd.Timestamp(ts)).total_seconds() / (365 * 86400)
+        iv = implied_vol(mid, spot, K, T, r, q, type)
+        dl = bs_greeks(spot, K, T, iv, r, q, type)["delta"]
+        fin = np.isfinite(iv)
+        if not fin.any():
+            return None
+        return float(K[np.argmin(np.where(fin, np.abs(dl - delta), np.inf))])
+
     def pick_moneyness(self, ts, expiry: str, type: str, k_over_s: float, spot: float) -> float | None:
         if not np.isfinite(spot) or spot <= 0:
             return None

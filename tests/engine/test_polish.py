@@ -193,3 +193,13 @@ def test_golden_per_day_sg_S_P10_delta(daily_store, legacy_market, rolls, spyth_
     r.index = r.index.normalize()
     assert r.index.as_unit("ns").equals(o.index.as_unit("ns"))
     assert np.allclose(r.values, o.ret.values, atol=1e-15, rtol=0)
+
+
+def test_delta_pick_falls_back_to_own_greeks(daily_store, legacy_market):
+    # 2022-07-15 carries no vendor greeks: a 30-delta call is picked with own IV/delta from the mid quotes
+    sched = RollDates(("2022-07-15", "2022-08-19"), ("2022-08-19", "2022-09-16"))
+    res = run(_s((Leg("C", delta=0.30, qty=-1),), sched), daily_store, legacy_market, end="2022-08-12")
+    assert res.qa["skipped_rolls"] == 0 and res.qa["own_delta_picks"] == 1
+    k = res.ledger[res.ledger.reason == "open"].strike.iloc[0]
+    k_prev = daily_store.pick(pd.Timestamp("2022-07-14 15:30"), "2022-08-19", "C", 0.30)
+    assert abs(k - k_prev) <= 6  # same neighbourhood as the vendor-delta pick one day earlier

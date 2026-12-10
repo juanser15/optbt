@@ -50,7 +50,7 @@ def unsupported(s: Strategy) -> list[str]:
     return out
 
 
-EVENT_ORDER = ("skip_roll", "roll_moved", "expiry_settle", "keep", "roll", "trigger", "restrike_skipped",
+EVENT_ORDER = ("skip_roll", "roll_moved", "expiry_settle", "keep", "own_delta_pick", "roll", "trigger", "restrike_skipped",
                "early_exercise_risk", "stale_breach")
 
 
@@ -89,7 +89,7 @@ class _Run:
         if strategy.hedge.delta == "minvar":
             raise NotImplementedError("min-variance hedge delta needs the skew signal (Phase 2)")
         self.ledger, self.events = [], []
-        self.qa = dict(stale_marks=0, stub_marks=0, staleness_breaches=0, parity_spot_days=0, skipped_rolls=0, expiry_settles=0,
+        self.qa = dict(stale_marks=0, stub_marks=0, staleness_breaches=0, own_delta_picks=0, parity_spot_days=0, skipped_rolls=0, expiry_settles=0,
                        early_exercise_flags=0, parity_resid_median=np.nan)
         self.cal_days = self.cal.normalize()
         self.day_n = self.cal_days.values.astype("datetime64[D]").astype(np.int64)  # calendar day numbers
@@ -161,6 +161,13 @@ class _Run:
         for j, lg in enumerate(legs):
             if lg.delta is not None:
                 k = self.store.pick(ts, expiry, lg.type, lg.delta)
+                if k is None:  # vendor greeks may be missing that day: own IV/delta from the mid quotes
+                    day = self.cal_days[i]
+                    k = self.store.pick_own_delta(ts, expiry, lg.type, lg.delta, self.spot[i], self.mkt.rate(day),
+                                                  self.mkt.qyield(day))
+                    if k is not None:
+                        self.qa["own_delta_picks"] = self.qa.get("own_delta_picks", 0) + 1
+                        self.event(i, "own_delta_pick", f"{lg.type} {lg.delta:+.2f} {expiry} -> {k:g}")
             elif lg.moneyness is not None:
                 k = self.store.pick_moneyness(ts, expiry, lg.type, lg.moneyness, self.spot[i])
             else:

@@ -48,3 +48,19 @@ def bs_greeks(S, K, T, sigma, r, q, type) -> dict[str, np.ndarray]:
 def minvar_delta(delta_bs, vega, S, skew, skew_beta: float = 1.5) -> np.ndarray:
     """Minimum-variance delta (Sepp): delta + (skew_beta - 1) * skew * vega / S."""
     return np.asarray(delta_bs, float) + (skew_beta - 1.0) * np.asarray(skew, float) * np.asarray(vega, float) / S
+
+
+def implied_vol(price, S, K, T, r, q, type, lo: float = 1e-4, hi: float = 5.0, iters: int = 100) -> np.ndarray:
+    """Black-Scholes implied vol by vectorized bisection; NaN where the price is outside the no-arbitrage range."""
+    price, K = np.asarray(price, float), np.asarray(K, float)
+    a, b = np.full(price.shape, lo), np.full(price.shape, hi)
+    pa, pb = bs_price(S, K, T, a, r, q, type), bs_price(S, K, T, b, r, q, type)
+    bad = ~((price > pa) & (price < pb))
+    for _ in range(iters):
+        m = 0.5 * (a + b)
+        pm = bs_price(S, K, T, m, r, q, type)
+        up = pm < price
+        a, b = np.where(up, m, a), np.where(up, b, m)
+    out = 0.5 * (a + b)
+    out[bad] = np.nan
+    return out

@@ -71,16 +71,17 @@ def compare(replica: pd.Series, index_level: pd.Series) -> dict:
                 n_only_index=int(len(ir.index.difference(replica.index))))
 
 
-def run_validation(store, market, registry, indexes: pd.DataFrame) -> pd.DataFrame:
+def run_validation(store, market, registry, indexes: pd.DataFrame, version: str = "v1") -> pd.DataFrame:
+    """Registry names are cboe_<INDEX>-<version>: a re-run after a code fix is a new registration, the old one stays."""
     rows = {}
     for name, corr_min in THRESHOLDS.items():
         legs, base = SPECS[name]
         s = Strategy("SPY", monthly_expiry_rolls(store), legs, FromSchedule(), Contracts(1), costs=ZERO)
-        registry.preregister(f"cboe_{name}", s, f"SPY replica tracks the CBOE {name} index",
+        registry.preregister(f"cboe_{name}-{version}", s, f"SPY replica tracks the CBOE {name} index",
                              {"corr_monthly": f">= {corr_min}", "abs_ann_ret_diff": f"<= {ANN_DIFF}"})
         r, res = replicate(name, store, market)
         c = compare(r, indexes[name].dropna())
         passed = bool(c["corr_monthly"] >= corr_min and abs(c["ann_ret_diff"]) <= ANN_DIFF)
-        registry.complete(f"cboe_{name}", s, res, c, passed=passed)
+        registry.complete(f"cboe_{name}-{version}", s, res, c, passed=passed)
         rows[name] = dict(c, passed=passed, corr_min=corr_min)
     return pd.DataFrame(rows).T
