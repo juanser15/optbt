@@ -73,3 +73,30 @@ def test_validate_rejects_missing_and_duplicates():
         validate_chain(_chain().drop(columns=["iv"]))
     with pytest.raises(ValueError, match="duplicate"):
         validate_chain(pd.concat([_chain(), _chain()]))
+
+
+def _rootless(path: Path, rows: list[tuple]) -> str:
+    """Extracted-style file (no root column): rows of (time, bid, ask) on one key."""
+    df = pd.DataFrame([dict(quote_datetime=pd.Timestamp(t), expiration=pd.Timestamp("2013-10-19"), strike=181.0,
+                            option_type="C", bid=b, ask=a, underlying_bid=165.0, underlying_ask=165.01,
+                            implied_volatility=0.2, delta=0.1, gamma=0.01, vega=0.1, theta=-0.01, open_interest=1,
+                            trade_date=pd.Timestamp(t).normalize()) for t, b, a in rows])
+    df.to_parquet(path)
+    return str(path)
+
+
+def test_ambiguous_rootless_rows_dropped(tmp_path):
+    # the same key twice in a file without a root column = an adjusted root (SPY7/SPYJ) mixed in
+    src = _rootless(tmp_path / "p2.parquet", [("2013-08-22 15:30", 0.0, 4.6), ("2013-08-22 15:30", 0.04, 0.05),
+                                             ("2013-08-23 15:30", 0.03, 0.04)])
+    m = ingest_cboe([src], str(tmp_path / "s"), clock="all")
+    df = pd.read_parquet(tmp_path / "s/underlying=SPY/clock=all/year=2013/part.parquet")
+    assert list(df.ts.dt.strftime("%m-%d")) == ["08-23"]
+    assert m[0]["dropped_ambiguous_root"] == 2
+
+
+def test_legacy_first_row_keeps_file_order(tmp_path):
+    src = _rootless(tmp_path / "p2.parquet", [("2013-08-22 15:30", 0.0, 4.6), ("2013-08-22 15:30", 0.04, 0.05)])
+    ingest_cboe([src], str(tmp_path / "s"), clock="all", dedupe="legacy_first_row")
+    df = pd.read_parquet(tmp_path / "s/underlying=SPY/clock=all/year=2013/part.parquet")
+    assert len(df) == 1 and df.ask.iloc[0] == 4.6
