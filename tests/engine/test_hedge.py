@@ -8,7 +8,7 @@ from optbt.data.market import MarketData
 from optbt.data.store import ChainStore
 from optbt.engine.hedge import hedge_step, run_hedge
 from optbt.engine.loop import run
-from optbt.spec.strategy import Contracts, Costs, FromSchedule, Hedge, Leg, Strategy
+from optbt.spec.strategy import Contracts, Costs, FromSchedule, Hedge, Leg, RollDates, Strategy
 
 LEGACY4 = Path(__file__).resolve().parents[2] / "store_legacy4"
 V1 = (Leg("P", delta=-0.35, qty=-1), Leg("C", delta=0.35, qty=-1), Leg("P", delta=-0.10), Leg("C", delta=0.10))
@@ -98,3 +98,16 @@ def test_daily_hedge_neutralises_delta(daily_store, legacy_market, rolls):
     bd = res.extra["book_delta_shares"]
     assert np.allclose(h + bd, 0.0, atol=1e-9)
     assert (res.daily.stk_cost >= 0).all() and res.daily.stk_cost.sum() > 0
+
+
+def test_intraday_hedge_on_clean_store_window(store_root):
+    """The clean 'all' store (73M rows) is loaded by year window and DTE cap; intraday hedging runs on clean data."""
+    from optbt.engine.checks import check_run
+    st = ChainStore(str(store_root), clock="all", years=(2012,), max_dte=135)
+    assert st.calendar.min().year == 2012 and st.calendar.max().year == 2012
+    assert st.data_version != ChainStore.__name__ and len(st.data_version) == 12
+    mk = MarketData(str(store_root), clock="all")
+    sched = RollDates(("2012-04-02", "2012-05-01", "2012-06-01"), ("2012-06-16", "2012-07-21", "2012-08-18"))
+    res = run(Strategy("SPY", sched, (Leg("P", delta=-0.10),), FromSchedule(), Contracts(1),
+                       hedge=Hedge(mode="intraday")), st, mk, engine="loop")
+    assert check_run(res) == [] and res.qa["rebalances"] > 50 and res.qa["skipped_rolls"] == 0

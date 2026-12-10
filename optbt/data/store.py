@@ -43,10 +43,21 @@ class ChainStore:
     the strike whose vendor delta is closest to the target; ties go to the lower strike.
     """
 
-    def __init__(self, root: str, clock: str = "daily", cache_dir: str | None = None, underlying: str = "SPY"):
+    def __init__(self, root: str, clock: str = "daily", cache_dir: str | None = None, underlying: str = "SPY",
+                 years: tuple[int, ...] | None = None, max_dte: int | None = None):
+        """years: load only these year partitions; max_dte: drop rows more than max_dte calendar days from expiry.
+        Both are pushed down to the parquet scan (the clean 'all' clock is too large to load whole). A contract's
+        cleaning restarts at the window start."""
         self.root, self.clock, self.underlying = str(root), clock, underlying
         part = Path(root) / f"underlying={underlying}" / f"clock={clock}"
-        self.data_version = data_version(read_manifests(part))
+        man = read_manifests(part)
+        self.years, self.max_dte = (tuple(sorted(years)) if years else None), max_dte
+        if self.years:
+            man = [m for m in man if m["year"] in self.years]
+            if not man:
+                raise ValueError(f"no partitions for years {self.years} under {part}")
+        self.data_version = data_version(man + ([{"filter": {"years": self.years, "max_dte": max_dte}}]
+                                                if (self.years or max_dte) else []))
         self.cache_dir = cache_dir
         self.cache_hits = 0
         self.cache_root = Path(cache_dir) / f"{self.data_version}-{CLEAN_VERSION}" if cache_dir else None
@@ -81,8 +92,13 @@ class ChainStore:
     def _load(self, part: Path) -> pd.DataFrame:
         c = duckdb.connect()
         c.execute("SET enable_progress_bar=false")
+        files = ([str(part / f"year={y}" / "part.parquet") for y in self.years] if self.years
+                 else [f"{part}/*/part.parquet"])
+        src = "[" + ", ".join(f"'{f}'" for f in files) + "]"
+        dte = (f" AND date_diff('day', CAST(ts AS DATE), CAST(expiry AS DATE)) <= {int(self.max_dte)}"
+               if self.max_dte is not None else "")
         return c.execute(f"""SELECT ts, expiry, type, strike, bid, ask, iv, delta, gamma, vega, theta
-            FROM read_parquet('{part}/*/part.parquet') WHERE ask > 0 ORDER BY ts, expiry, type, strike""").df()
+            FROM read_parquet({src}) WHERE ask > 0{dte} ORDER BY ts, expiry, type, strike""").df()
 
     def _validate(self) -> None:
         bad = self._bid > self._ask
