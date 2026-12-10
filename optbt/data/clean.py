@@ -33,7 +33,8 @@ def clean_contract(df: pd.DataFrame, calendar: pd.DatetimeIndex) -> pd.DataFrame
       no-quote rows (ask <= 0) are missing;
       med = trailing median spread over the previous MED_WINDOW two-sided rows (bid > 0), min MED_MIN, carried forward;
       stub = spr/mid > 0.9 and spr > max(0.20, 4*med); before MED_MIN two-sided rows exist only the 0.20 floor applies;
-      stub and missing rows are forward-filled column-wise from earlier rows only.
+      stub and missing rows are forward-filled column-wise from earlier rows only;
+      rows whose vendor greeks are missing (IV <= 0 or delta == 0) keep their quote and carry the greeks.
     """
     if df.empty:
         return pd.DataFrame(columns=list(OUT_COLS), index=pd.DatetimeIndex([], name="ts"))
@@ -47,6 +48,9 @@ def clean_contract(df: pd.DataFrame, calendar: pd.DatetimeIndex) -> pd.DataFrame
     vals = pd.DataFrame({"mid": mid, "spr": spr, "iv": g.iv, "delta": g.delta, "gamma": g.gamma, "vega": g.vega,
                          "theta": g.theta, "bid": g.bid})
     vals[stub] = np.nan
+    # vendor greeks missing on a quoted row (IV <= 0 or delta exactly 0): keep the quote, carry the greeks
+    nog = (g.iv <= 0) | (g.delta == 0)
+    vals.loc[nog, ["iv", "delta", "gamma", "vega", "theta"]] = np.nan
     first = df.ts.min()
     idx = calendar[(calendar >= first) & (calendar.normalize() <= expiry)]
     out = vals.reindex(idx)

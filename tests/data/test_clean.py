@@ -68,3 +68,11 @@ def test_window_ends_at_expiry():
     cal = pd.date_range("2020-03-18 15:30", periods=5, freq="B")
     out = clean_contract(df, cal)
     assert out.index.max() == pd.Timestamp("2020-03-20 15:30")
+
+
+def test_zero_vendor_greeks_are_carried_not_used():
+    df = _synthetic([1.0, 1.0, 1.0, 1.2], [1.1, 1.1, 1.1, 1.3])
+    df.loc[3, ["iv", "delta", "gamma", "vega", "theta"]] = 0.0  # vendor greeks missing on a quoted row
+    out = clean_contract(df, pd.DatetimeIndex(df.ts))
+    assert out.mid.iloc[-1] == 1.25 and out.stale_days.iloc[-1] == 0      # the quote itself is used
+    assert out.delta.iloc[-1] == -0.1 and out.iv.iloc[-1] == 0.2           # greeks carried from the last valid row

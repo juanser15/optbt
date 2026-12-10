@@ -150,12 +150,13 @@ class ChainStore:
             return None
         return self._grp.get((i * len(self._exp_codes) + e) * 2 + (1 if type == "C" else 0))
 
-    def _eligible(self, s: int, e: int) -> np.ndarray:
+    def _eligible(self, s: int, e: int, need_delta: bool = True) -> np.ndarray:
+        """two-sided, not too wide; delta picks also need a usable vendor delta (some days carry none)"""
         bid, ask, dl = self._bid[s:e], self._ask[s:e], self._delta[s:e]
         mid, spr = (bid + ask) / 2.0, ask - bid
         with np.errstate(divide="ignore", invalid="ignore"):
-            return ((bid > 0) & np.isfinite(dl) & (dl != 0)
-                    & ((spr / mid < PICK_MAX_REL_SPREAD) | (spr < PICK_MAX_ABS_SPREAD)))
+            ok = (bid > 0) & ((spr / mid < PICK_MAX_REL_SPREAD) | (spr < PICK_MAX_ABS_SPREAD))
+        return ok & np.isfinite(dl) & (dl != 0) if need_delta else ok
 
     def pick(self, ts, expiry: str, type: str, delta: float) -> float | None:
         sl = self._slice(ts, expiry, type)
@@ -175,7 +176,7 @@ class ChainStore:
         if sl is None:
             return None
         s, e = sl
-        ok = self._eligible(s, e)
+        ok = self._eligible(s, e, need_delta=False)
         if not ok.any():
             return None
         dist = np.where(ok, np.abs(self._strike[s:e] / spot - k_over_s), np.inf)

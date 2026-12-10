@@ -81,7 +81,8 @@ def test_golden_v1_1x1(mode, hedge, legacy4, golden, rolls, legacy_div_adjust):
     res = run(Strategy("SPY", rolls, V1, FromSchedule(), Contracts(1), hedge=Hedge(mode=hedge)), st, mk)
     adj = legacy_div_adjust(res, mk) if mode != "none" else 0.0
     assert abs(res.daily.ret.sum() - adj - golden[f"v1_1x1_{mode}_sum_ret"]) < V1_INPUT_TOL[mode]
-    assert abs(res.qa["rebalances"] - golden[f"v1_1x1_{mode}_rebalances"]) <= 2
+    # the study used vendor delta 0 on rows with missing greeks; the engine carries the last valid delta
+    assert abs(res.qa["rebalances"] - golden[f"v1_1x1_{mode}_rebalances"]) <= 5
     assert res.qa["spot_missing_ts"] == 1  # 2021-05-05 11:30 has no underlying quote: skipped by the hedge
 
 

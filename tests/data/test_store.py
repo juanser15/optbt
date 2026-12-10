@@ -70,3 +70,10 @@ def test_nearest_monthly_is_monthly_and_nearest_expiry_is_any_listed(store, spyt
         assert is_monthly(m) and e <= m
     ts = pd.Timestamp("2023-08-09 15:30")  # a quarter-end (2023-09-29) is the nearest listed expiry >= 50 DTE
     assert store.nearest_expiry(ts, 50) == "2023-09-29" and store.nearest_monthly(ts, 50) == "2023-10-20"
+
+
+def test_moneyness_pick_survives_missing_vendor_greeks(store):
+    # 2022-07-15 and 2022-08-15: every vendor IV/delta is 0 in the chain; quotes are fine
+    t = pd.Timestamp("2022-07-15 15:30")
+    assert store.pick(t, "2022-08-19", "C", 0.30) is None
+    assert store.pick_moneyness(t, "2022-08-19", "C", 1.0, 384.155) == 384.0
