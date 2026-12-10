@@ -11,6 +11,8 @@ import pandas as pd
 from optbt.data.market import MarketData
 from optbt.data.store import ChainStore
 from optbt.engine.costs import option_cost
+from optbt.engine.hedge import run_hedge
+from optbt.pricing.bs import bs_greeks
 from optbt.engine.result import DAILY_COLS, EVENT_COLS, LEDGER_COLS, RunResult
 from optbt.engine.state import Book, LegPos
 from optbt.engine.triggers import evaluate_triggers, restrike
@@ -43,6 +45,11 @@ class _Run:
         self.opt_pnl, self.opt_cost = np.zeros(n), np.zeros(n)
         self.stk_pnl, self.stk_cost = np.zeros(n), np.zeros(n)
         self.notional = np.full(n, np.nan)
+        self.book_delta = np.zeros(n)
+        if strategy.hedge.mode == "intraday" and store.clock != "all":
+            raise ValueError("Hedge(mode='intraday') needs a store on clock='all'")
+        if strategy.hedge.delta == "minvar":
+            raise NotImplementedError("min-variance hedge delta needs the skew signal (Phase 2)")
         self.ledger, self.events = [], []
         self.qa = dict(stale_marks=0, stub_marks=0, parity_spot_days=0, skipped_rolls=0, expiry_settles=0,
                        early_exercise_flags=0, parity_resid_median=np.nan)
@@ -173,6 +180,22 @@ class _Run:
                     self.event(i, "early_exercise_risk", f"short deep ITM put {p.strike:g} {p.expiry} near expiry")
                     self.qa["early_exercise_flags"] += 1
 
+    def delta_shares(self, book: Book | None, i: int) -> float:
+        if book is None or book.settled:
+            return 0.0
+        d = 0.0
+        if self.s.hedge.delta == "chain":
+            for p in book.legs:
+                d += p.qty * 100.0 * p.field("delta", i)
+        else:  # "bs": own Black-Scholes delta from the vendor IV
+            day = self.cal_days[i]
+            T = max((pd.Timestamp(book.expiry) + pd.Timedelta(16, "h") - self.cal[i]).total_seconds(), 0.0) / (365 * 86400)
+            r, q = self.mkt.rate(day), self.mkt.qyield(day)
+            for p in book.legs:
+                g = bs_greeks(self.spot[i], p.strike, T, p.field("iv", i), r, q, p.type)
+                d += p.qty * 100.0 * float(g["delta"])
+        return d if np.isfinite(d) else 0.0
+
     # ---- sizing and signals ---------------------------------------------------------------------------------
     def row(self, i: int):
         """signal row for calendar position i: exact snapshot or calendar-day match, never carried from earlier days"""
@@ -235,6 +258,7 @@ class _Run:
             self.notional[i0] = book.notional
             v_prev = book.value(i0)
             self.flags(book, i0)
+            self.book_delta[i0] = self.delta_shares(book, i0)
             for i in range(i0 + 1, i1 + 1):
                 book = self.book
                 self.notional[i] = book.notional
@@ -242,6 +266,8 @@ class _Run:
                     v = self.settle(book, i)
                     self.opt_pnl[i] += v - v_prev
                     v_prev = 0.0
+                    continue
+                if book.settled:
                     continue
                 v = book.value(i)
                 self.opt_pnl[i] += v - v_prev
@@ -258,10 +284,41 @@ class _Run:
                             self.last_reset = self.cal_days[i]
                             self.event(i, "trigger", fired)
                 self.flags(book, i)
+                self.book_delta[i] = self.delta_shares(book, i)
                 v_prev = v
         if self.close_at_end and self.book is not None and not self.book.settled:
             self.opt_cost[self.i_end] += self.trade(self.book, self.i_end, -1, "close")
+        self.hedge_pass()
         return self.result()
+
+    def hedge_pass(self) -> None:
+        self.qa["spot_missing_ts"] = int((~np.isfinite(self.spot[self.i_start:self.i_end + 1])).sum())
+        self.qa["rebalances"] = 0
+        self.hedge_shares = np.zeros(len(self.cal))
+        mode = self.s.hedge.mode
+        if mode == "none":
+            return
+        first = self.rolls_first()
+        ok = np.isfinite(self.spot)
+        if mode == "intraday":
+            reb = ok.copy()
+        else:  # daily: last snapshot with a spot on each day
+            reb = np.zeros(len(self.cal), bool)
+            idx = np.flatnonzero(ok)
+            days = self.cal_days.values[idx]
+            reb[idx[np.r_[days[1:] != days[:-1], True]]] = True
+        divs = np.zeros(len(self.cal))
+        for k, a in self.div_at.items():
+            divs[k] += a
+        rates = np.array([self.mkt.rate(d) for d in self.cal_days[first:self.i_end + 1]])
+        rr = np.zeros(len(self.cal))
+        rr[first:self.i_end + 1] = rates
+        h, pnl, cost, nreb = run_hedge(self.book_delta, self.spot, self.mkt.spot_spread_series.reindex(self.cal).to_numpy(float),
+                                       self.cal.values, rr, divs, reb, self.s.costs, first, self.i_end)
+        self.stk_pnl[:] += pnl
+        self.stk_cost[:] += cost
+        self.hedge_shares = h
+        self.qa["rebalances"] = nreb
 
     def result(self) -> RunResult:
         R = self.rolls_first()
@@ -276,7 +333,9 @@ class _Run:
         meta = dict(data_version=self.store.data_version, config_hash=self.s.config_hash(), code_version=code_version(),
                     clock=self.store.clock, start=str(self.cal[sl][0]) if len(daily) else None,
                     end=str(self.cal[self.i_end]))
-        return RunResult(daily=daily[list(DAILY_COLS)], ledger=pd.DataFrame(self.ledger, columns=list(LEDGER_COLS)),
+        extra = {"book_delta_shares": pd.Series(self.book_delta[sl], index=daily.index),
+                 "hedge_shares": pd.Series(getattr(self, "hedge_shares", np.zeros(len(self.cal)))[sl], index=daily.index)}
+        return RunResult(extra=extra, daily=daily[list(DAILY_COLS)], ledger=pd.DataFrame(self.ledger, columns=list(LEDGER_COLS)),
                          events=pd.DataFrame(self.events, columns=list(EVENT_COLS)), qa=self.qa, meta=meta)
 
     def rolls_first(self) -> int:

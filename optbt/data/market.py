@@ -10,7 +10,7 @@ import pandas as pd
 
 from optbt.data.manifest import data_version, read_manifests
 
-SPOT_SPREAD_FALLBACK = 0.01  # $ when the chain carries no underlying quote
+SPOT_SPREAD_FALLBACK = 0.01  # $ when the chain carries no usable underlying quote (missing or crossed)
 
 
 def _con() -> duckdb.DuckDBPyConnection:
@@ -46,9 +46,12 @@ class MarketData:
         agg = self._chain_spot(mk)
         self._cal = pd.DatetimeIndex(agg.index, name="ts")
         spot, spread = agg["s"].copy(), agg["sp"].copy()
+        crossed = spread.notna() & (spread <= 0)  # crossed/locked underlying quote: no usable spread
+        spread[crossed] = np.nan
         source = pd.Series(np.where(spot.notna(), "chain", ""), index=self._cal, dtype=object)
         self.parity_bias, self.qa = 0.0, {"parity_spot_ts": 0, "parity_overlap_n": 0, "parity_overlap_mae": np.nan,
-                                         "spot_spread_fallback_ts": int(spread.isna().sum())}
+                                         "spot_spread_fallback_ts": int(spread.isna().sum()),
+                                         "spot_spread_crossed_ts": int(crossed.sum())}
         miss = spot.isna()
         if miss.any():
             gap = self._cal[miss.values]

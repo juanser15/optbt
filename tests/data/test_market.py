@@ -46,3 +46,10 @@ def test_spot_override_is_flagged(store_root):
     ts = pd.Timestamp("2023-02-01 15:30")
     md2 = MarketData(str(store_root), clock="daily", spot_override=pd.Series({ts: 410.0}), override_source="external")
     assert md2.spot(ts) == 410.0 and md2.spot_source(ts) == "external"
+
+
+def test_spot_spread_never_negative(md):
+    # the 13:15 half-day snapshots of 2012-11-23 and 2013-11-29 carry crossed underlying quotes
+    assert (md.spot_spread_series > 0).all()
+    assert md.qa["spot_spread_crossed_ts"] >= 2
+    assert md.spot_spread("2012-11-23 13:15") == 0.01
