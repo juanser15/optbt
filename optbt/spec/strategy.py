@@ -112,6 +112,13 @@ class Vega:
 
 
 @dataclass(frozen=True)
+class Delta:
+    """Scale quantities so the entry book |delta| (vendor delta x qty, shares per share of notional) is frac: frac=1
+    holds the dollar delta of the notional in the underlying (e.g. $100k of SPY on a $100k account)."""
+    frac: float = 1.0
+
+
+@dataclass(frozen=True)
 class Budget:
     """fn(ts, signal_row, notional) -> $ premium to spend at the roll."""
     fn: Callable
@@ -215,7 +222,7 @@ class Strategy:
     schedule: Monthly | RollDates
     legs: tuple[Leg, ...]
     tenor: TargetDTE | NearestMonthly | NearestExpiry | FromSchedule | TenorRule
-    sizing: Contracts | Premium | Vega | Budget = Contracts()
+    sizing: Contracts | Premium | Vega | Delta | Budget = Contracts()
     rules: tuple = ()
     hedge: Hedge = Hedge()
     costs: Costs = Costs()

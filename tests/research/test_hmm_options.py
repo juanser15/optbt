@@ -111,3 +111,44 @@ def test_static_mix_weights_by_time_share():
     sig = pd.Series([1, 1, 1, 0], i)
     mix, share = static_mix(c, p, sig)
     assert share == pytest.approx(0.75) and mix.tolist() == pytest.approx([0.75] * 4)
+
+
+def test_v1_strategies_are_unchanged_by_the_sizing_option(events, days, daily_store):
+    from optbt.research.studies.hmm_options import variants
+    from optbt.spec.strategy import Contracts, Delta
+    st = load_states(events, days)
+    a, b = variants(st, daily_store), variants(st, daily_store, "delta")
+    assert all(isinstance(v[3].sizing, Contracts) for v in a.values())
+    assert all(isinstance(v[3].sizing, Delta) and v[3].sizing.frac == 1.0 for v in b.values())
+    assert a["HMM_d35_t1"][3].config_hash() != b["HMM_d35_t1"][3].config_hash()
+
+
+@pytest.fixture
+def unit_run(events, days, daily_store, legacy_market):
+    sig = lagged_signal(load_states(events, days), days, 1)
+    return run(strategy(sig, daily_store, 0.35, end="2015-09-14"), daily_store, legacy_market, end="2015-09-14")
+
+
+def test_dollar_account_reconciles_with_the_engine_when_not_compounding(unit_run):
+    from optbt.research.studies.hmm_options import dollar_account
+    zero = pd.Series(0.0, index=unit_run.daily.index.normalize().unique())
+    acct, rolls = dollar_account(unit_run, zero, a0=100_000.0, compound=False)
+    assert acct.iloc[-1] - 100_000.0 == pytest.approx(unit_run.daily.pnl.sum(), abs=1e-6)
+    assert (rolls.units == 1.0).all()
+
+
+def test_dollar_account_sizes_each_roll_to_current_equity(unit_run, legacy_market):
+    from optbt.research.studies.hmm_options import dollar_account
+    zero = pd.Series(0.0, index=unit_run.daily.index.normalize().unique())
+    acct, rolls = dollar_account(unit_run, zero, a0=100_000.0)
+    assert len(rolls) == (unit_run.ledger.reason == "open").sum()
+    assert (rolls.units * rolls.unit_notional).to_numpy() == pytest.approx(rolls.equity.to_numpy(), rel=1e-12)
+    assert rolls.equity.iloc[0] == pytest.approx(100_000.0)
+    assert rolls.contracts.iloc[0] == pytest.approx(100_000.0 / unit_run.daily.notional.iloc[0], rel=1e-12)
+    # equity carried from one roll to the next is the account value just before the new book's costs
+    j = 3
+    before = acct[acct.index < rolls.index[j].normalize()].iloc[-1]
+    d = unit_run.daily.loc[rolls.index[j]]
+    L = unit_run.ledger[(unit_run.ledger.ts == rolls.index[j])]
+    close_cost = L[L.reason != "open"].cost.sum()
+    assert rolls.equity.iloc[j] == pytest.approx(before + rolls.units.iloc[j - 1] * (d.opt_pnl - close_cost), rel=1e-12)

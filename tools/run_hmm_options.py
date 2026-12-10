@@ -15,11 +15,12 @@ if OUT.exists():
     sys.exit(f"{OUT} exists; pick a new -vN")
 store, market = ChainStore("store", cache_dir="store/cache"), MarketData("store")
 states = load_states(events_path(), store.calendar.normalize().unique())
-T, R = run_hmm(store, market, Registry(REGISTRY), states, version=OUT.name.rsplit("-", 1)[-1])
+SIZING = sys.argv[2] if len(sys.argv) > 2 else "notional"
+T, R = run_hmm(store, market, Registry(REGISTRY), states, version=OUT.name.rsplit("-", 1)[-1], sizing=SIZING)
 OUT.mkdir(parents=True)
 T.to_csv(OUT / "summary.csv", index=False)
 R.to_parquet(OUT / "returns.parquet")
 (OUT / "meta.json").write_text(json.dumps(dict(start=START, end=END, code_version=code_version(),
                                                data_version=store.data_version, market_version=market.version,
-                                               events=str(events_path())), indent=1))
+                                               events=str(events_path()), sizing=SIZING), indent=1))
 print(T.round(4).to_string(index=False))

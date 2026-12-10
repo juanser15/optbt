@@ -5,7 +5,8 @@ at the close of each day, filtered/point-in-time). Opened t0..t3 trading days af
 snapshot of day d the book follows the state of day d-k. t0 reads the state of the same day, which uses that day's
 close, so it is a diagnostic and cannot be traded.
 
-Book: one contract per 100 shares of notional, |delta| 0.30-0.40 at entry, the listed expiry nearest 30 calendar
+Book: one contract per 100 shares of notional (v1) or sized so the entry dollar delta equals the notional (v2, the
+exposure of holding SPY), |delta| 0.30-0.40 at entry, the listed expiry nearest 30 calendar
 days with at least 21 (the store lists monthlies and quarter-ends, so entries are 21-50 days out). While the state holds the option is rolled at the first snapshot with <= 7 days left into a new 1-month
 option; a state change closes it and opens the other side the same snapshot.
 
@@ -22,13 +23,15 @@ from optbt.engine.checks import check_run
 from optbt.engine.loop import run
 from optbt.metrics.standard import benchmark, standard
 from optbt.research.bootstrap import block_bootstrap_diff
-from optbt.spec.strategy import Contracts, Costs, FromSchedule, Leg, RollDates, Strategy
+from optbt.spec.strategy import Contracts, Costs, Delta, FromSchedule, Leg, RollDates, Strategy
 
 START, END = "2012-03-07", "2023-08-14"      # options store coverage (daily clock), after a 3-day lag warm-up
 DELTAS = (0.40, 0.35, 0.30)
 LAGS = (0, 1, 2, 3)
 TENOR, ROLL_DTE, MIN_OPEN_DTE = 30, 7, 21  # the store lists monthlies and quarter-ends only (no weeklies)
 CRITERIA = {"ann_ret_diff_vs_mix": [">", 0.0], "bootstrap_p_le_0": ["<", 0.10]}
+# v1: one contract per 100 shares of notional; v2: entry dollar delta = notional (same exposure as holding SPY)
+SIZINGS = {"notional": Contracts(1), "delta": Delta(1.0)}
 
 
 # ---- signal -----------------------------------------------------------------------------------------------------
@@ -107,19 +110,21 @@ def regime_schedule(sig: pd.Series, store, start=None, end=None, tenor: int = TE
 
 
 # ---- strategies ---------------------------------------------------------------------------------------------------
-def strategy(sig: pd.Series, store, delta: float, start=START, end=END, costs: Costs = Costs()) -> Strategy:
-    """Regime book: call in risk-on, put in risk-off (one contract per 100 shares of notional)."""
+def strategy(sig: pd.Series, store, delta: float, start=START, end=END, costs: Costs = Costs(),
+             sizing=SIZINGS["notional"]) -> Strategy:
+    """Regime book: call in risk-on, put in risk-off."""
     sched, rows = regime_schedule(sig, store, start, end)
-    return Strategy("SPY", sched, (Leg("C", delta=delta),), FromSchedule(), Contracts(1), costs=costs, signals=rows,
+    return Strategy("SPY", sched, (Leg("C", delta=delta),), FromSchedule(), sizing, costs=costs, signals=rows,
                     leg_rule=leg_rule(delta))
 
 
-def fixed_strategy(store, delta: float, side: str, start=START, end=END, costs: Costs = Costs()) -> Strategy:
+def fixed_strategy(store, delta: float, side: str, start=START, end=END, costs: Costs = Costs(),
+                   sizing=SIZINGS["notional"]) -> Strategy:
     """Always-call or always-put book on the same 1-month / roll-a-week-before cycle."""
     days = pd.DatetimeIndex(store.calendar).normalize().unique()
     sched, _ = regime_schedule(pd.Series(1.0, index=days), store, start, end)
     leg = Leg("C", delta=delta) if side == "C" else Leg("P", delta=-delta)
-    return Strategy("SPY", sched, (leg,), FromSchedule(), Contracts(1), costs=costs)
+    return Strategy("SPY", sched, (leg,), FromSchedule(), sizing, costs=costs)
 
 
 def static_mix(r_call: pd.Series, r_put: pd.Series, sig: pd.Series) -> tuple[pd.Series, float]:
@@ -128,27 +133,55 @@ def static_mix(r_call: pd.Series, r_put: pd.Series, sig: pd.Series) -> tuple[pd.
     return (share * r_call + (1 - share) * r_put).rename("mix"), share
 
 
-def variants(states: pd.Series, store) -> dict[str, tuple[str, str, dict, Strategy, pd.Series | None]]:
-    """name -> (tag, hypothesis, criteria, strategy, signal)."""
+
+def dollar_account(res, cash: pd.Series, a0: float = 100_000.0, compound: bool = True) -> tuple[pd.Series, pd.DataFrame]:
+    """Replay a unit run in dollars. At each roll the new book is scaled to units = equity / unit notional, where the
+    unit book is what the strategy's sizing opens on a notional of 100 x spot (Contracts(1): notional matching;
+    Delta(1.0): dollar delta matching). The units stay fixed until the next roll, so the option position grows with the
+    account only at rolls. Old-book P&L and closing costs on a roll day scale with the old units, opening costs with
+    the new ones. Equity earns the T-bill rate (cash: daily rate by day). compound=False keeps units = 1 (the engine's
+    own P&L, for reconciliation). Returns (daily equity by day, one row per roll)."""
+    d, L = res.daily, res.ledger
+    opens = L[L.reason == "open"]
+    open_cost = opens.groupby("ts").cost.sum()
+    other_cost = L[L.reason != "open"].groupby("ts").cost.sum()
+    qty_open = opens.groupby("ts").qty.sum()
+    rf = cash.reindex(d.index.normalize()).fillna(0.0).to_numpy()
+    A, k, eq, rolls = float(a0), 0.0, np.empty(len(d)), []
+    for n, (ts, row) in enumerate(d.iterrows()):
+        A = A * (1.0 + rf[n]) + k * (row.opt_pnl - other_cost.get(ts, 0.0) + row.stk_pnl - row.stk_cost)
+        if ts in open_cost.index:
+            k = A / row.notional if compound else 1.0
+            rolls.append(dict(ts=ts, equity=A, unit_notional=float(row.notional), units=k,
+                              contracts=k * float(qty_open[ts])))
+            A -= k * open_cost[ts]
+        eq[n] = A
+    acct = pd.Series(eq, index=d.index).groupby(d.index.normalize()).last()
+    return acct, pd.DataFrame(rolls).set_index("ts")
+
+def variants(states: pd.Series, store, sizing: str = "notional") -> dict[str, tuple[str, str, dict, Strategy, pd.Series | None]]:
+    """name -> (tag, hypothesis, criteria, strategy, signal). sizing: "notional" (v1) or "delta" (v2)."""
     days = pd.DatetimeIndex(store.calendar).normalize().unique()
+    sz = SIZINGS[sizing]
+    note = "" if sizing == "notional" else " Sized to the dollar delta of the notional at entry (same exposure as SPY)."
     out = {}
     for d in DELTAS:
         dd = int(round(d * 100))
-        out[f"CALL_d{dd}"] = ("prereg", f"Reference: always long the {dd}-delta 1-month call.", {},
-                              fixed_strategy(store, d, "C"), None)
-        out[f"PUT_d{dd}"] = ("prereg", f"Reference: always long the {dd}-delta 1-month put.", {},
-                             fixed_strategy(store, d, "P"), None)
+        out[f"CALL_d{dd}"] = ("prereg", f"Reference: always long the {dd}-delta 1-month call.{note}", {},
+                              fixed_strategy(store, d, "C", sizing=sz), None)
+        out[f"PUT_d{dd}"] = ("prereg", f"Reference: always long the {dd}-delta 1-month put.{note}", {},
+                             fixed_strategy(store, d, "P", sizing=sz), None)
         for k in LAGS:
             sig = lagged_signal(states, days, k)
             if k == 0:
                 out[f"HMM_d{dd}_t0"] = ("prereg", f"Diagnostic (not tradable: uses the state day's close at 15:30): "
-                                        f"{dd}-delta call in risk-on / put in risk-off, opened the state day.", {},
-                                        strategy(sig, store, d), sig)
+                                        f"{dd}-delta call in risk-on / put in risk-off, opened the state day.{note}", {},
+                                        strategy(sig, store, d, sizing=sz), sig)
             else:
                 out[f"HMM_d{dd}_t{k}"] = ("prereg", f"{dd}-delta call in risk-on / put in risk-off, opened {k} trading "
                                           f"day(s) after the state day, beats the static call/put mix with the same "
-                                          f"average exposure (annual return).", dict(CRITERIA),
-                                          strategy(sig, store, d), sig)
+                                          f"average exposure (annual return).{note}", dict(CRITERIA),
+                                          strategy(sig, store, d, sizing=sz), sig)
     return out
 
 
@@ -156,9 +189,9 @@ def _name(name: str, version: str) -> str:
     return f"{name}-{version}"
 
 
-def preregister_hmm(registry, store, market, states: pd.Series, version: str) -> list[dict]:
+def preregister_hmm(registry, store, market, states: pd.Series, version: str, sizing: str = "notional") -> list[dict]:
     return [registry.preregister(_name(n, version), s, hyp, crit, store, market, start=START, end=END)
-            for n, (tag, hyp, crit, s, _) in variants(states, store).items()]
+            for n, (tag, hyp, crit, s, _) in variants(states, store, sizing).items()]
 
 
 def bh(p: pd.Series) -> pd.Series:
@@ -169,9 +202,10 @@ def bh(p: pd.Series) -> pd.Series:
     return q.reindex(p.index)
 
 
-def run_hmm(store, market, registry, states: pd.Series, version: str, seed: int = 0) -> tuple[pd.DataFrame, pd.DataFrame]:
+def run_hmm(store, market, registry, states: pd.Series, version: str, seed: int = 0,
+            sizing: str = "notional") -> tuple[pd.DataFrame, pd.DataFrame]:
     """Runs every variant; preregistered ones complete their registration. Returns (summary, daily overlay returns)."""
-    V = variants(states, store)
+    V = variants(states, store, sizing)
     missing = [n for n in V if registry.pending(_name(n, version)) is None]
     if missing:
         raise KeyError(f"not preregistered for {version}: {missing}; run preregister_hmm first")

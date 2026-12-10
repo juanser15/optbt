@@ -18,7 +18,7 @@ from optbt.engine.result import DAILY_COLS, EVENT_COLS, LEDGER_COLS, RunResult
 from optbt.engine.state import Book, LegPos
 from optbt.engine.triggers import evaluate_triggers, restrike
 from optbt.spec.rules import KeepIf, TRIGGERS
-from optbt.spec.strategy import (Budget, Contracts, FromSchedule, Premium, Vega, Monthly, NearestExpiry, NearestMonthly, RollDates, Strategy, TargetDTE,
+from optbt.spec.strategy import (Budget, Contracts, Delta, FromSchedule, Premium, Vega, Monthly, NearestExpiry, NearestMonthly, RollDates, Strategy, TargetDTE,
                                  TenorRule)
 
 
@@ -351,6 +351,15 @@ class _Run:
         if isinstance(sz, Contracts):
             for p in book.legs:
                 p.qty = p.qty * sz.n
+            return
+        if isinstance(sz, Delta):
+            base = sum(p.qty * p.field("delta", i) for p in book.legs)  # shares per share of notional
+            target = sz.frac
+            if not np.isfinite(base) or abs(base) < 1e-9:
+                raise ValueError(f"Delta sizing at {self.cal[i]}: book delta {base!r} is ~0 or missing; size this "
+                                 f"structure with Contracts")
+            for p in book.legs:
+                p.qty *= target / abs(base)
             return
         if isinstance(sz, Vega):
             base = sum(p.qty * p.field("vega", i) * 100.0 for p in book.legs)
