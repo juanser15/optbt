@@ -134,30 +134,72 @@ def static_mix(r_call: pd.Series, r_put: pd.Series, sig: pd.Series) -> tuple[pd.
 
 
 
-def dollar_account(res, cash: pd.Series, a0: float = 100_000.0, compound: bool = True) -> tuple[pd.Series, pd.DataFrame]:
-    """Replay a unit run in dollars. At each roll the new book is scaled to units = equity / unit notional, where the
-    unit book is what the strategy's sizing opens on a notional of 100 x spot (Contracts(1): notional matching;
-    Delta(1.0): dollar delta matching). The units stay fixed until the next roll, so the option position grows with the
-    account only at rolls. Old-book P&L and closing costs on a roll day scale with the old units, opening costs with
-    the new ones. Equity earns the T-bill rate (cash: daily rate by day). compound=False keeps units = 1 (the engine's
-    own P&L, for reconciliation). Returns (daily equity by day, one row per roll)."""
+def replay(res, cash: pd.Series, market=None, choice=None, side=None, a0: float = 100_000.0, compound: bool = True,
+           costs: Costs = Costs()) -> tuple[pd.Series, pd.DataFrame]:
+    """Replay a unit run as a dollar account that is resized to its equity at every roll.
+
+    At roll j the account holds, until the next roll, one of: "opt" = the run's option book scaled to
+    units = equity / unit notional (the unit book is what the strategy's sizing opens on 100 x spot, so Contracts(1)
+    matches notional and Delta(1.0) matches dollar delta); "stock" = side_j x equity / spot shares of SPY (the
+    delta-one twin, long or short); "cash" = T-bills only. Free cash (equity - option value at mid - long stock value)
+    earns the T-bill rate; short-sale proceeds earn nothing. Option costs come from the run's ledger (old book's
+    closing costs on the old units, opening costs on the new); stock trades pay half the spot spread plus
+    stock_per_share on the shares traded. Dividends: longs receive, shorts pay, on the ex-date snapshot.
+    compound=False keeps units = 1 (the engine's own P&L, for reconciliation).
+    Returns (daily equity by day, one row per roll)."""
     d, L = res.daily, res.ledger
     opens = L[L.reason == "open"]
+    open_ts = list(opens.ts.drop_duplicates())
+    choice = ["opt"] * len(open_ts) if choice is None else list(choice)
+    side = [1] * len(open_ts) if side is None else list(side)
+    if len(choice) != len(open_ts) or len(side) != len(open_ts):
+        raise ValueError(f"choice/side need one entry per roll ({len(open_ts)}), got {len(choice)}/{len(side)}")
+    if market is None and any(c == "stock" for c in choice):
+        raise ValueError("stock segments need market (spot, spread, dividends)")
     open_cost = opens.groupby("ts").cost.sum()
     other_cost = L[L.reason != "open"].groupby("ts").cost.sum()
     qty_open = opens.groupby("ts").qty.sum()
-    rf = cash.reindex(d.index.normalize()).fillna(0.0).to_numpy()
-    A, k, eq, rolls = float(a0), 0.0, np.empty(len(d)), []
-    for n, (ts, row) in enumerate(d.iterrows()):
-        A = A * (1.0 + rf[n]) + k * (row.opt_pnl - other_cost.get(ts, 0.0) + row.stk_pnl - row.stk_cost)
-        if ts in open_cost.index:
-            k = A / row.notional if compound else 1.0
-            rolls.append(dict(ts=ts, equity=A, unit_notional=float(row.notional), units=k,
-                              contracts=k * float(qty_open[ts])))
-            A -= k * open_cost[ts]
-        eq[n] = A
-    acct = pd.Series(eq, index=d.index).groupby(d.index.normalize()).last()
+    days = d.index.normalize()
+    rf = cash.reindex(days).fillna(0.0).to_numpy()
+    if market is not None:
+        S = market.spot_series.reindex(d.index).ffill().to_numpy()
+        half = (market.spot_spread_series.reindex(d.index).ffill().to_numpy() / 2.0 if costs.stock_half_spread
+                else np.zeros(len(d)))
+        div = market.dividends.groupby(market.dividends.index.normalize()).sum().reindex(days).fillna(0.0).to_numpy()
+    else:
+        S = half = div = np.zeros(len(d))
+    roll_of = {t: j for j, t in enumerate(open_ts)}
+    A, k, n, eq, rolls = float(a0), 0.0, 0.0, np.empty(len(d)), []
+    vu_prev, s_prev = 0.0, np.nan
+    for t, (ts, row) in enumerate(d.iterrows()):
+        free = A - k * vu_prev - max(n, 0.0) * (s_prev if np.isfinite(s_prev) else 0.0)
+        A += rf[t] * free + k * (row.opt_pnl - other_cost.get(ts, 0.0) + row.stk_pnl - row.stk_cost)
+        if n != 0.0:
+            A += n * (S[t] - s_prev + div[t])
+        j = roll_of.get(ts)
+        if j is not None:
+            c = choice[j]
+            if c not in ("opt", "stock", "cash"):
+                raise ValueError(f"choice must be opt/stock/cash, got {c!r}")
+            k_new = (A / row.notional if compound else 1.0) if c == "opt" else 0.0
+            n_new = side[j] * (A / S[t] if compound else row.notional / S[t]) if c == "stock" else 0.0
+            stock_cost = abs(n_new - n) * (half[t] + costs.stock_per_share)
+            rolls.append(dict(ts=ts, choice=c, side=int(side[j]), equity=A, unit_notional=float(row.notional),
+                              units=k_new, contracts=k_new * float(qty_open[ts]), shares=n_new, spot=float(S[t])))
+            A -= k_new * open_cost[ts] + stock_cost
+            k, n = k_new, n_new
+        if t == len(d) - 1 and n != 0.0:  # the run closes the options at the end; close the stock too
+            A -= abs(n) * (half[t] + costs.stock_per_share)
+            n = 0.0
+        eq[t] = A
+        vu_prev, s_prev = float(row.opt_value), S[t]
+    acct = pd.Series(eq, index=d.index).groupby(days).last()
     return acct, pd.DataFrame(rolls).set_index("ts")
+
+
+def dollar_account(res, cash: pd.Series, a0: float = 100_000.0, compound: bool = True) -> tuple[pd.Series, pd.DataFrame]:
+    """The option book alone, resized to equity at every roll (see replay)."""
+    return replay(res, cash, a0=a0, compound=compound)
 
 def variants(states: pd.Series, store, sizing: str = "notional") -> dict[str, tuple[str, str, dict, Strategy, pd.Series | None]]:
     """name -> (tag, hypothesis, criteria, strategy, signal). sizing: "notional" (v1) or "delta" (v2)."""

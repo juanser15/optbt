@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 
 import pandas as pd
 
-DAILY_COLS = ("opt_pnl", "opt_cost", "stk_pnl", "stk_cost", "pnl", "notional", "ret")
+DAILY_COLS = ("opt_pnl", "opt_cost", "stk_pnl", "stk_cost", "pnl", "notional", "ret", "opt_value")
 LEDGER_COLS = ("ts", "expiry", "type", "strike", "qty", "price", "spr", "cost", "reason", "stale")
 EVENT_COLS = ("ts", "kind", "detail")
 

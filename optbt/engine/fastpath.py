@@ -19,6 +19,7 @@ class UnitAgg:
     pnl: np.ndarray          # (L, n) $ P&L of +1 contract of each leg
     cost: np.ndarray         # (L, n) $ cost of trading 1 contract of each leg
     delta: np.ndarray        # (L, n) shares of delta of +1 contract (0 when flat or settled)
+    value: np.ndarray        # (L, n) $ value at mid of +1 contract after the snapshot's trades (0 when flat)
     notional: np.ndarray     # (n,) 100 x spot at the open roll's entry
     trades: list             # (i, leg j, expiry, type, strike, sign, mid, spr, unit_cost, reason)
     events: list
@@ -37,7 +38,7 @@ def _key(s: Strategy, market: MarketData, start, end, close_at_end) -> tuple:
 class _Static(_Run):
     def build(self) -> UnitAgg:
         L, n = len(self.s.legs), len(self.cal)
-        pnl, cost, delta = np.zeros((L, n)), np.zeros((L, n)), np.zeros((L, n))
+        pnl, cost, delta, value = np.zeros((L, n)), np.zeros((L, n)), np.zeros((L, n)), np.zeros((L, n))
         stale, stub = np.zeros(L, np.int64), np.zeros(L, np.int64)
         flags = [[] for _ in range(L)]
         breaches = [[] for _ in range(L)]
@@ -73,6 +74,7 @@ class _Static(_Run):
                 self.event(i0, "skip_roll", self.open_fail or f"no expiry for the tenor rule at {self.cal[i0]}")
                 self.qa["skipped_rolls"] += 1
                 delta[:, i0] = 0.0  # flat: the hedge unwinds at its next rebalance
+                value[:, i0] = 0.0
                 continue
             for j, p in enumerate(book.legs):
                 k = p.series.at(i0)
@@ -106,6 +108,9 @@ class _Static(_Run):
                     m[-1] = 100.0 * ex_intr
                 pnl[j, i0 + 1:lm + 1] += np.diff(m)
                 delta[j, i0:lm + 1] = cs.delta[k0:kk + 1] * 100.0
+                value[j, i0:lm + 1] = m
+                if ex_i is not None:
+                    value[j, ex_i] = 0.0  # exercised at intrinsic: no longer held
                 end = lm - 1 if ex_i is not None else lm   # marks the loop counts for this leg
                 kc = k0 + (end - i0)
                 stale[j] += int((cs.stale_days[k0:kc + 1] > 0).sum())
@@ -147,7 +152,8 @@ class _Static(_Run):
         if self.close_at_end and held is not None and not held.settled:
             close(held, self.i_end, "close")
             delta[:, self.i_end] = 0.0  # stock hedge unwound with the options
-        U = UnitAgg(pnl, cost, delta, self.notional.copy(), trades, list(self.events), dict(self.qa),
+            value[:, self.i_end] = 0.0
+        U = UnitAgg(pnl, cost, delta, value, self.notional.copy(), trades, list(self.events), dict(self.qa),
                     flags, stale, stub)
         U.extra["breaches"] = breaches
         return U
@@ -157,6 +163,7 @@ class _Static(_Run):
         self.opt_pnl = q @ U.pnl
         self.opt_cost = np.abs(q) @ U.cost
         self.book_delta = q @ U.delta
+        self.opt_value = q @ U.value
         self.notional = U.notional.copy()
         self.events = list(U.events)
         self.qa.update({k: v for k, v in U.qa.items() if k in ("skipped_rolls", "expiry_settles", "own_delta_picks",

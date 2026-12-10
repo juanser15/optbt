@@ -105,6 +105,7 @@ class _Run:
             self.i_end = int(np.searchsorted(self.cal.values, np.datetime64(e), "right")) - 1
         self.spot = market.spot_series.reindex(self.cal).to_numpy(dtype=float)
         self.opt_pnl, self.opt_cost = np.zeros(n), np.zeros(n)
+        self.opt_value = np.zeros(n)  # $ value of the option book at mid after the snapshot's trades
         self.stk_pnl, self.stk_cost = np.zeros(n), np.zeros(n)
         self.notional = np.full(n, np.nan)
         self.book_delta = np.zeros(n)
@@ -404,6 +405,7 @@ class _Run:
                     self.event(i0, "skip_roll", self.open_fail or f"no expiry for the tenor rule at {self.cal[i0]}")
                     self.qa["skipped_rolls"] += 1
                     self.book_delta[i0] = 0.0  # flat: the hedge unwinds at its next rebalance
+                    self.opt_value[i0] = 0.0
                     continue
                 self.size(new, i0, row)
                 self.book = book = new
@@ -412,6 +414,7 @@ class _Run:
                 self.event(i0, "roll", f"{expiry}")
             self.notional[i0] = book.notional
             v_prev = book.value(i0)
+            self.opt_value[i0] = v_prev
             self.flags(book, i0)
             self.book_delta[i0] = self.delta_shares(book, i0)
             for i in range(i0 + 1, i1 + 1):
@@ -421,6 +424,7 @@ class _Run:
                     v = self.settle(book, i)
                     self.opt_pnl[i] += v - v_prev
                     v_prev = 0.0
+                    self.opt_value[i] = 0.0
                     continue
                 if book.settled:
                     continue
@@ -444,10 +448,12 @@ class _Run:
                             self.event(i, "trigger", fired)
                 self.flags(book, i, closing=(i == i1))
                 self.book_delta[i] = self.delta_shares(book, i)
+                self.opt_value[i] = v
                 v_prev = v
         if self.close_at_end and self.book is not None and not self.book.settled:
             self.opt_cost[self.i_end] += self.trade(self.book, self.i_end, -1, "close")
             self.book_delta[self.i_end] = 0.0  # stock hedge unwound with the options
+            self.opt_value[self.i_end] = 0.0
         self.hedge_pass()
         return self.result()
 
@@ -484,7 +490,8 @@ class _Run:
         R = self.rolls_first()
         sl = slice(R, self.i_end + 1)
         daily = pd.DataFrame({"opt_pnl": self.opt_pnl[sl], "opt_cost": self.opt_cost[sl], "stk_pnl": self.stk_pnl[sl],
-                              "stk_cost": self.stk_cost[sl], "notional": self.notional[sl]}, index=self.cal[sl])
+                              "stk_cost": self.stk_cost[sl], "notional": self.notional[sl],
+                              "opt_value": self.opt_value[sl]}, index=self.cal[sl])
         daily["notional"] = daily.notional.ffill()
         daily["pnl"] = daily.opt_pnl - daily.opt_cost + daily.stk_pnl - daily.stk_cost
         daily["ret"] = daily.pnl / daily.notional
