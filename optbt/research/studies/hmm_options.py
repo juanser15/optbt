@@ -144,7 +144,8 @@ def replay(res, cash: pd.Series, market=None, choice=None, side=None, a0: float 
     delta-one twin, long or short); "cash" = T-bills only. Free cash (equity - option value at mid - long stock value)
     earns the T-bill rate; short-sale proceeds earn nothing. Option costs come from the run's ledger (old book's
     closing costs on the old units, opening costs on the new); stock trades pay half the spot spread plus
-    stock_per_share on the shares traded. Dividends: longs receive, shorts pay, on the ex-date snapshot.
+    stock_per_share on the shares traded. Dividends: longs receive, shorts pay, on the ex-date snapshot. A call the
+    run exercises early (before an ex-date) delivers its shares, which are held until the next roll.
     compound=False keeps units = 1 (the engine's own P&L, for reconciliation).
     Returns (daily equity by day, one row per roll)."""
     d, L = res.daily, res.ledger
@@ -159,6 +160,7 @@ def replay(res, cash: pd.Series, market=None, choice=None, side=None, a0: float 
     open_cost = opens.groupby("ts").cost.sum()
     other_cost = L[L.reason != "open"].groupby("ts").cost.sum()
     qty_open = opens.groupby("ts").qty.sum()
+    ex_qty = L[L.reason == "exercise"].groupby("ts").qty.sum()  # early-exercised calls (closing qty)
     days = d.index.normalize()
     rf = cash.reindex(days).fillna(0.0).to_numpy()
     if market is not None:
@@ -176,6 +178,8 @@ def replay(res, cash: pd.Series, market=None, choice=None, side=None, a0: float 
         A += rf[t] * free + k * (row.opt_pnl - other_cost.get(ts, 0.0) + row.stk_pnl - row.stk_cost)
         if n != 0.0:
             A += n * (S[t] - s_prev + div[t])
+        if k != 0.0 and ts in ex_qty.index:
+            n += k * float(-ex_qty[ts]) * 100.0  # exercise delivers the shares; they are held until the next roll
         j = roll_of.get(ts)
         if j is not None:
             c = choice[j]

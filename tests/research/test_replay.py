@@ -83,3 +83,18 @@ def test_options_interest_is_on_free_cash_only(run_nodiv, legacy_market):
     gained = a1.iloc[-1] - a0.iloc[-1]
     assert gained == pytest.approx(r * free.sum(), rel=2e-2)
     assert gained < r * np.r_[100_000.0, A[:-1]].sum() - 0.5 * r * V[:-1].sum()
+
+
+def test_exercised_long_calls_become_shares_until_the_next_roll(daily_store, legacy_market):
+    # deep ITM call bought 2013-09-09 is exercised 2013-09-19, the day before the 2013-09-20 ex-dividend date
+    s = Strategy("SPY", RollDates(("2013-09-09",), ("2013-11-16",)), (Leg("C", delta=0.80),), FromSchedule(), Delta(1.0))
+    res = run(s, daily_store, legacy_market, end="2013-10-25")
+    ex = res.ledger[res.ledger.reason == "exercise"]
+    assert len(ex) == 1 and ex.ts.iloc[0] == pd.Timestamp("2013-09-19 15:30")
+    acct, rolls = replay(res, _zero(res), legacy_market, costs=FREE)
+    shares = rolls.units.iloc[0] * float(-ex.qty.iloc[0]) * 100.0
+    sp = legacy_market.spot_series
+    t_ex, t_end = pd.Timestamp("2013-09-19 15:30"), res.daily.index[-1]
+    D = float(legacy_market.dividends.loc["2013-09-20"])
+    gained = acct.iloc[-1] - acct.loc["2013-09-19"]
+    assert gained == pytest.approx(shares * (sp[t_end] - sp[t_ex] + D), rel=1e-9)
