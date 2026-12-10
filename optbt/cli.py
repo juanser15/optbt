@@ -52,6 +52,26 @@ def _cmd_run(a) -> int:
     return 0
 
 
+def _cmd_qa(a) -> int:
+    out = Path(a.out)
+    if not re.search(r"-v\d+\.json$", out.name):
+        print(f"report name must end in -vN.json, got {out.name!r}", file=sys.stderr)
+        return 2
+    if out.exists():
+        print(f"{out} exists: pick the next version, reports are never overwritten", file=sys.stderr)
+        return 2
+    from optbt.data.market import MarketData
+    from optbt.data.qa import chain_qa
+    from optbt.data.store import ChainStore
+    store = ChainStore(a.store, clock=a.clock)
+    market = MarketData(a.store, clock=a.clock)
+    q = chain_qa(store, market, store.calendar[::a.every])
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(q, indent=1, default=str))
+    print(json.dumps(q, indent=1, default=str))
+    return 0
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="optbt")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -62,8 +82,13 @@ def main(argv=None) -> int:
     r.add_argument("--clock", default="daily", choices=["daily", "all"])
     r.add_argument("--start")
     r.add_argument("--end")
+    q = sub.add_parser("qa", help="chain data-quality report")
+    q.add_argument("--store", default="store")
+    q.add_argument("--clock", default="daily", choices=["daily", "all"])
+    q.add_argument("--every", type=int, default=20, help="sample every N-th snapshot")
+    q.add_argument("--out", required=True)
     a = p.parse_args(argv)
-    return _cmd_run(a)
+    return _cmd_run(a) if a.cmd == "run" else _cmd_qa(a)
 
 
 if __name__ == "__main__":

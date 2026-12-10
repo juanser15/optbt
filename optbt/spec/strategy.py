@@ -163,6 +163,7 @@ class Strategy:
     costs: Costs = Costs()
     signals: pd.DataFrame | dict = field(default_factory=dict)
     hooks: dict = field(default_factory=dict)
+    max_stale: int = 5   # calendar steps a held leg may be marked on a carried quote before the run is flagged
 
     def __post_init__(self):
         object.__setattr__(self, "legs", tuple(self.legs))

@@ -80,7 +80,7 @@ class _Run:
         if strategy.hedge.delta == "minvar":
             raise NotImplementedError("min-variance hedge delta needs the skew signal (Phase 2)")
         self.ledger, self.events = [], []
-        self.qa = dict(stale_marks=0, stub_marks=0, parity_spot_days=0, skipped_rolls=0, expiry_settles=0,
+        self.qa = dict(stale_marks=0, stub_marks=0, staleness_breaches=0, parity_spot_days=0, skipped_rolls=0, expiry_settles=0,
                        early_exercise_flags=0, parity_resid_median=np.nan)
         self.cal_days = self.cal.normalize()
         self.day_n = self.cal_days.values.astype("datetime64[D]").astype(np.int64)  # calendar day numbers
@@ -206,6 +206,9 @@ class _Run:
             if k >= 0:
                 self.qa["stale_marks"] += int(p.series.stale_days[k] > 0)
                 self.qa["stub_marks"] += int(bool(p.series.stub[k]))
+                if p.series.stale_days[k] > self.s.max_stale:
+                    self.qa["staleness_breaches"] += 1
+                    self.event(i, "stale_breach", f"{p.type}{p.strike:g} {p.expiry} stale {int(p.series.stale_days[k])}")
         S = self.spot[i]
         if i in self.div_at:
             for p in book.legs:

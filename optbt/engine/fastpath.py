@@ -40,6 +40,7 @@ class _Static(_Run):
         pnl, cost, delta = np.zeros((L, n)), np.zeros((L, n)), np.zeros((L, n))
         stale, stub = np.zeros(L, np.int64), np.zeros(L, np.int64)
         flags = [[] for _ in range(L)]
+        breaches = [[] for _ in range(L)]
         trades = []
         sf, pc = self.s.costs.spread_frac, self.s.costs.per_contract
         unit_qty = [1.0] * L
@@ -87,6 +88,9 @@ class _Static(_Run):
                 pnl[j, i0 + 1:last_marked + 1] += np.diff(m)
                 delta[j, i0:last_marked + 1] = cs.delta[k0:kk + 1] * 100.0
                 stale[j] += int((cs.stale_days[k0:kk + 1] > 0).sum())
+                sd = cs.stale_days[k0:kk + 1]
+                for off in np.flatnonzero(sd > 0):  # thresholded by max_stale at combine time (not in the cache key)
+                    breaches[j].append((i0 + int(off), int(sd[off]), f"{p.type}{p.strike:g} {p.expiry} stale {int(sd[off])}"))
                 stub[j] += int(cs.stub[k0:kk + 1].sum())
                 seg = div_idx[(div_idx >= i0) & (div_idx <= last_marked)]
                 if p.type == "C" and len(seg):
@@ -109,8 +113,10 @@ class _Static(_Run):
             held = book
         if self.close_at_end and held is not None and not held.settled:
             close(held, self.i_end, "close")
-        return UnitAgg(pnl, cost, delta, self.notional.copy(), trades, list(self.events), dict(self.qa),
-                       flags, stale, stub)
+        U = UnitAgg(pnl, cost, delta, self.notional.copy(), trades, list(self.events), dict(self.qa),
+                    flags, stale, stub)
+        U.extra["breaches"] = breaches
+        return U
 
     def combine(self, U: UnitAgg) -> object:
         q = np.array([float(l.qty) * self.s.sizing.n for l in self.s.legs])
@@ -122,6 +128,10 @@ class _Static(_Run):
         self.qa.update({k: v for k, v in U.qa.items() if k in ("skipped_rolls", "expiry_settles")})
         self.qa["stale_marks"], self.qa["stub_marks"] = int(U.stale.sum()), int(U.stub.sum())
         fl = [(self.cal[i], "early_exercise_risk", d) for j in range(len(q)) if q[j] < 0 for i, d in U.flags[j]]
+        br = [(self.cal[i], "stale_breach", d) for j in range(len(q)) for i, n, d in U.extra["breaches"][j]
+              if n > self.s.max_stale]
+        self.qa["staleness_breaches"] = len(br)
+        fl = fl + br
         self.events = sorted(self.events + fl, key=lambda e: (pd.Timestamp(e[0]) if pd.notna(e[0]) else pd.Timestamp.min))
         self.qa["early_exercise_flags"] = len(fl)
         sf = self.s.costs.spread_frac
