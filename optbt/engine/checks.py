@@ -74,7 +74,7 @@ def parity_residuals(store: ChainStore, market: MarketData, ts_list, min_dte: in
     out = {}
     for ts in ts_list:
         ts = pd.Timestamp(ts)
-        key = (market.data_version, id(market), ts)
+        key = (market.version, ts)
         if key in cache:
             if cache[key] is not None:
                 out[ts] = cache[key]

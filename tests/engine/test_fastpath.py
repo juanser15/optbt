@@ -100,3 +100,13 @@ def test_in_position_matches_between_engines(daily_store, legacy_market):
     assert pa.dtype == bool and not pa.loc["2015-03-02"].any()  # nothing is held into the opening snapshot
     assert pa.loc["2015-03-03":"2015-04-16"].all() and not pa.loc["2015-04-20":"2015-09-01"].any()
     assert pa.loc["2015-09-02":"2015-10-15"].all()
+
+
+def test_unit_cache_is_keyed_by_market_content(daily_store, legacy_market):
+    import copy
+    from optbt.engine.fastpath import _key
+    s = Strategy("SPY", RollDates(("2015-03-02",), ("2015-04-17",)), (Leg("P", delta=-0.10),), FromSchedule(),
+                 Contracts(1))
+    twin = copy.copy(legacy_market)  # same content, different object
+    assert _key(s, twin, None, None, True) == _key(s, legacy_market, None, None, True)
+    assert unit_aggregates(s, daily_store, twin) is unit_aggregates(s, daily_store, legacy_market)

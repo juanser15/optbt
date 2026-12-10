@@ -77,3 +77,15 @@ def test_moneyness_pick_survives_missing_vendor_greeks(store):
     t = pd.Timestamp("2022-07-15 15:30")
     assert store.pick(t, "2022-08-19", "C", 0.30) is None
     assert store.pick_moneyness(t, "2022-08-19", "C", 1.0, 384.155) == 384.0
+
+
+def test_series_cache_write_is_atomic(store_root, tmp_path, monkeypatch):
+    st = ChainStore(str(store_root), clock="daily", cache_dir=str(tmp_path / "cache"))
+
+    def broken_savez(f, **arrays):  # writes part of the file, then dies (disk full, kill -9 ...)
+        f.write(b"PK\x03\x04partial") if hasattr(f, "write") else open(f, "wb").write(b"PK\x03\x04partial")
+        raise OSError("disk full")
+    monkeypatch.setattr(np, "savez", broken_savez)
+    with pytest.raises(OSError):
+        st.series("2016-01-15", "P", 186.0)
+    assert not list(st.cache_root.glob("*.npz")) and not list(st.cache_root.glob("*.tmp*"))

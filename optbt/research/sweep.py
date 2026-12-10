@@ -23,6 +23,8 @@ def replace_path(obj, path: str, value):
     head, _, rest = path.partition(".")
     if isinstance(obj, tuple):
         i = int(head)
+        if i < 0:
+            raise ValueError(f"tuple index {i} in {path!r}: use a non-negative index (grids are recorded by path)")
         new = replace_path(obj[i], rest, value) if rest else value
         return obj[:i] + (new,) + obj[i + 1:]
     cur = getattr(obj, head)

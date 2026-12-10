@@ -1,6 +1,8 @@
 """In-memory chain store: per-day selection slices and cached, cleaned per-contract series."""
 from __future__ import annotations
 
+import os
+
 from dataclasses import dataclass, fields
 from pathlib import Path
 
@@ -229,7 +231,13 @@ class ChainStore:
         cs = self._build(key)
         if cs is not None and path is not None:
             path.parent.mkdir(parents=True, exist_ok=True)
-            np.savez(path, **{f.name: getattr(cs, f.name) for f in fields(ContractSeries)})
+            tmp = path.with_name(f"{path.name}.tmp{os.getpid()}")
+            try:  # atomic: a reader sees the old state or the whole file, never a partial one
+                with open(tmp, "wb") as f:
+                    np.savez(f, **{f_.name: getattr(cs, f_.name) for f_ in fields(ContractSeries)})
+                os.replace(tmp, path)
+            finally:
+                tmp.unlink(missing_ok=True)
         self._series[key] = cs
         return cs
 

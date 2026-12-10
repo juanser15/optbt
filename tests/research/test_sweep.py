@@ -55,3 +55,22 @@ def test_random_sample(daily_store, legacy_market, rolls):
     base = Strategy("SPY", rolls, V1, FromSchedule(), Contracts(1))
     out = sweep(base, {"legs.2.qty": [1, 2, 3, 4], "legs.3.qty": [0, 1, 2, 3]}, daily_store, legacy_market, sample=5, seed=1)
     assert len(out) == 5 and len(out.drop_duplicates(["legs_2_qty", "legs_3_qty"])) == 5
+
+
+def test_replace_path_rejects_negative_index(rolls):
+    base = Strategy("SPY", rolls, V1, FromSchedule(), Contracts(1))
+    with pytest.raises(ValueError, match="index"):
+        replace_path(base, "legs.-1.qty", 2.0)
+    with pytest.raises(IndexError):
+        replace_path(base, "legs.9.qty", 2.0)
+
+
+def test_static_sweep_builds_unit_aggregates_once(daily_store, legacy_market, rolls, monkeypatch):
+    import optbt.engine.fastpath as fp
+    base = Strategy("SPY", rolls, V1, FromSchedule(), Contracts(1))
+    daily_store.__dict__.get("_unit_cache", {}).pop(fp._key(base, legacy_market, None, None, True), None)
+    calls, orig = [], fp._Static.build
+    monkeypatch.setattr(fp._Static, "build", lambda self: calls.append(1) or orig(self))
+    out = sweep(base, {"legs.0.qty": [-1.0, -2.0, -3.0], "legs.3.qty": [0.0, 1.0, 2.0]}, daily_store, legacy_market)
+    assert len(out) == 9 and len(calls) == 1
+    assert sum(k[0] == base.selector_key for k in daily_store._unit_cache) == 1

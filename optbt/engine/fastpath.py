@@ -31,7 +31,7 @@ class UnitAgg:
 
 
 def _key(s: Strategy, market: MarketData, start, end, close_at_end) -> tuple:
-    return (s.selector_key, str(start), str(end), bool(close_at_end), id(market), market.data_version)
+    return (s.selector_key, str(start), str(end), bool(close_at_end), market.version)
 
 
 class _Static(_Run):
