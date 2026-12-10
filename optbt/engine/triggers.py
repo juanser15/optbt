@@ -54,9 +54,10 @@ def restrike(state, ts_i: int, book: Book | None = None) -> Book | None:
     if book.exp_n - int(state.day_n[ts_i]) < min_dte:
         state.event(ts_i, "restrike_skipped", f"{book.expiry}: DTE < {min_dte}")
         return None
+    legs = book.meta.get("spec_legs", state.s.legs)  # the structure this book was opened with
     keep = {p.spec_i: p.qty for p in book.legs}
-    qty = [None if isinstance(lg.qty, str) else keep.get(j) for j, lg in enumerate(state.s.legs)]
-    new = state.open_book(ts_i, book.expiry, qty_override=qty)
+    qty = [None if isinstance(lg.qty, str) else keep.get(j) for j, lg in enumerate(legs)]
+    new = state.open_book(ts_i, book.expiry, legs=legs, qty_override=qty)
     if new is None:
         state.event(ts_i, "restrike_skipped", f"{book.expiry}: no two-sided quote for a target leg")
         return None

@@ -189,6 +189,7 @@ class _Run:
                 q = qty_override[n_]
             out.append(LegPos(lg.type, float(k), expiry, q, lg.delta, cs, j))
         b = Book(out, expiry, i, k_exp, notional=100.0 * self.spot[i])
+        b.meta["spec_legs"] = tuple(legs)
         b.exp_n = int(np.datetime64(expiry, "D").astype(np.int64))
         return b
 
@@ -322,7 +323,8 @@ class _Run:
                 self.event(i0, "keep", book.expiry)
             else:
                 expiry = self.resolve_tenor(self.s.tenor, i0, sexp, row)
-                new = self.open_book(i0, expiry) if expiry else None
+                legs = tuple(self.s.leg_rule(row)) if self.s.leg_rule is not None else self.s.legs
+                new = self.open_book(i0, expiry, legs=legs) if expiry else None
                 if book is not None and not book.settled:
                     self.opt_cost[i0] += self.trade(book, i0, -1, "close")
                 self.book = book = None

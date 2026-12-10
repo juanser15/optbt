@@ -164,6 +164,7 @@ class Strategy:
     signals: pd.DataFrame | dict = field(default_factory=dict)
     hooks: dict = field(default_factory=dict)
     max_stale: int = 5   # calendar steps a held leg may be marked on a carried quote before the run is flagged
+    leg_rule: Callable | None = None  # fn(signal_row) -> tuple[Leg, ...]: the structure to open at each roll
 
     def __post_init__(self):
         object.__setattr__(self, "legs", tuple(self.legs))
@@ -194,4 +195,4 @@ class Strategy:
                 and isinstance(self.sizing, Contracts) and not isinstance(self.tenor, TenorRule)
                 and all(not isinstance(l.qty, str) for l in self.legs)
                 and not any(isinstance(r, KeepIf) for r in self.rules)
-                and self.hedge.delta == "chain")
+                and self.hedge.delta == "chain" and self.leg_rule is None)
