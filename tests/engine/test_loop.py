@@ -78,3 +78,21 @@ def test_meta_tracks_market_inputs_and_run_options(daily_store, legacy_market, s
     assert a.meta["close_at_end"] is True and b.meta["close_at_end"] is False
     assert a.meta["engine"] in ("fast", "loop")
     assert a.meta["code_version"].endswith("-dirty") or len(a.meta["code_version"]) >= 7
+
+
+@pytest.mark.parametrize("kw", [
+    dict(hooks={"on_roll": print}),
+    dict(signals={"term": "TermRatio"}),
+    dict(rules=(__import__("optbt.spec.rules", fromlist=["GainTrigger"]).GainTrigger(restrike=False),)),
+])
+def test_unwired_spec_fields_raise(kw, daily_store, legacy_market, rolls):
+    s = Strategy("SPY", rolls, TS_LEGS["P10"], FromSchedule(), Contracts(1), **kw)
+    with pytest.raises(NotImplementedError):
+        run(s, daily_store, legacy_market)
+
+
+def test_monthly_time_other_than_clock_raises(daily_store, legacy_market):
+    from optbt.spec.strategy import Monthly, NearestMonthly
+    s = Strategy("SPY", Monthly(time="10:30"), TS_LEGS["P10"], NearestMonthly(35), Contracts(1))
+    with pytest.raises(NotImplementedError):
+        run(s, daily_store, legacy_market)

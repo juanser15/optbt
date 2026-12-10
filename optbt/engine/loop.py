@@ -36,8 +36,25 @@ def code_version() -> str:
         return "unknown"
 
 
+def unsupported(s: Strategy) -> list[str]:
+    """Spec fields that are accepted by the dataclasses but not wired into the engine yet."""
+    out = []
+    if s.hooks:
+        out.append("hooks are not wired into the engine yet (Phase 2)")
+    if isinstance(s.signals, dict) and s.signals:
+        out.append("signal specs given as a dict need the Phase 2 signal builders; pass a DataFrame of signal rows")
+    if any(isinstance(r, TRIGGERS) and not r.restrike for r in s.rules):
+        out.append("triggers with restrike=False (close without re-opening) are not implemented")
+    if isinstance(s.schedule, Monthly) and s.schedule.time != "15:30":
+        out.append("Monthly.time other than the clock snapshot (15:30, 13:15 on half days) is not implemented")
+    return out
+
+
 class _Run:
     def __init__(self, strategy: Strategy, store: ChainStore, market: MarketData, start, end, close_at_end=True):
+        bad = unsupported(strategy)
+        if bad:
+            raise NotImplementedError("; ".join(bad))
         self.s, self.store, self.mkt = strategy, store, market
         self.close_at_end = close_at_end
         self.book: Book | None = None
