@@ -46,12 +46,18 @@ def test_standard_metrics(p10, legacy_market, days):
     spy, cash = benchmark(legacy_market, r.index)
     m = standard(r, spy, cash, p10.ledger)
     assert set(m) >= {"cagr", "vol", "sharpe", "max_dd", "n_option_trades", "n_stock_trades", "costs_paid"}
-    eq = (1 + r).cumprod()
+    # ret is the overlay P&L over notional (already an excess return); the account holds the notional in T-bills
+    acct = cash.reindex(r.index).fillna(0.0) + r
+    eq = (1 + acct).cumprod()
     assert m["max_dd"] == pytest.approx(float((eq / eq.cummax() - 1).min()), abs=1e-12)
-    assert m["sharpe"] == pytest.approx(float((r - cash).mean() / (r - cash).std() * np.sqrt(252)), abs=1e-12)
+    assert m["sharpe"] == pytest.approx(float(r.mean() / r.std() * np.sqrt(252)), abs=1e-12)
+    assert m["cagr"] == pytest.approx(float(eq.iloc[-1] ** (365.25 / (r.index[-1] - r.index[0]).days) - 1), abs=1e-12)
+    # snapshot-stamped input is aggregated to days, not misaligned with cash
+    m2 = standard(p10.daily.ret, spy, cash, p10.ledger)
+    assert m2["sharpe"] == pytest.approx(m["sharpe"], abs=1e-12) and m2["cagr"] == pytest.approx(m["cagr"], abs=1e-12)
     assert m["n_option_trades"] == 274 and m["n_stock_trades"] == 0
     assert m["costs_paid"] == pytest.approx(p10.ledger.cost.sum(), abs=1e-9)
-    assert m["vol"] > 0 and m["cagr"] < 0
+    assert m["vol"] > 0 and m["cagr"] < 0.02
 
 
 def _strategy_file(tmp_path: Path) -> Path:
