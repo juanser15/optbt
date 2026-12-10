@@ -47,3 +47,9 @@ def test_lookahead_D1(daily_store, legacy_market, rolls, spyth_root):
     a, b = run(s, daily_store, legacy_market), run(s2, st2, mk2)
     _same_until(a, b, T)
     _diverge_after(a, b, T)
+
+
+def test_perturbed_store_never_touches_the_disk_cache(daily_store):
+    st2 = perturb_after(daily_store, T, seed=1)
+    assert st2.cache_root is None and st2.cache_dir is None
+    assert daily_store.cache_root is not None

@@ -49,7 +49,7 @@ def perturb_after(store: ChainStore, t, seed: int = 0) -> ChainStore:
         a = getattr(s, "_" + c).copy()
         a[late] *= f
         setattr(s, "_" + c, a)
-    s._series, s.cache_dir, s.cache_hits = {}, None, 0
+    s._series, s.cache_dir, s.cache_root, s.cache_hits = {}, None, None, 0  # never read or write the shared disk cache
     s.__dict__.pop("_unit_cache", None)
     s.data_version = store.data_version + "-perturbed"
     return s
