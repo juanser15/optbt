@@ -179,9 +179,11 @@ class Strategy:
                           sort_keys=True, default=str)
 
     def is_static(self) -> bool:
-        """No path-dependent rules or hooks, fixed contract sizing, numeric quantities, no signal-driven tenor."""
+        """No path-dependent rules or hooks, fixed contract sizing, numeric quantities, no signal-driven tenor, and
+        a chain-delta hedge (the fast path aggregates vendor deltas only)."""
         passive = (MinResetGap, NoResetBelowDTE)
         return (all(isinstance(r, passive) for r in self.rules) and not self.hooks
                 and isinstance(self.sizing, Contracts) and not isinstance(self.tenor, TenorRule)
                 and all(not isinstance(l.qty, str) for l in self.legs)
-                and not any(isinstance(r, KeepIf) for r in self.rules))
+                and not any(isinstance(r, KeepIf) for r in self.rules)
+                and self.hedge.delta == "chain")

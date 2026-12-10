@@ -74,3 +74,10 @@ def test_fastpath_flags_match_loop(daily_store, legacy_market):
     assert list(ka.ts) == list(kb.ts) and len(ka) >= 1
     assert a.qa["early_exercise_flags"] == b.qa["early_exercise_flags"]
     assert a.qa["stale_marks"] == b.qa["stale_marks"] and a.qa["stub_marks"] == b.qa["stub_marks"]
+
+
+def test_auto_dispatch_respects_bs_hedge_delta(daily_store, legacy_market, rolls):
+    s = Strategy("SPY", rolls, CASES["P10"], FromSchedule(), Contracts(1), hedge=Hedge(mode="daily", delta="bs"))
+    a, b = run(s, daily_store, legacy_market, engine="loop"), run(s, daily_store, legacy_market)
+    assert b.meta["engine"] == "loop"
+    assert np.allclose(a.daily.ret, b.daily.ret, atol=1e-12, rtol=0) and a.qa["rebalances"] == b.qa["rebalances"]
