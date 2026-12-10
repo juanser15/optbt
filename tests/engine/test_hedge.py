@@ -17,7 +17,10 @@ V1 = (Leg("P", delta=-0.35, qty=-1), Leg("C", delta=0.35, qty=-1), Leg("P", delt
 def test_hedge_step_accounting():
     h, pnl, cost = hedge_step(-50.0, -80.0, True, 100.0, 101.0, 0.5, 0.05, 1 / 365, 0.02, Costs())
     assert h == -80.0
-    assert pnl == pytest.approx(-50.0 * 1.0 + 50.0 * 0.5 + 50.0 * 100.0 * 0.05 / 365, abs=1e-12)
+    # short 50 shares: loses 50 on the +1 move, PAYS the 0.5 dividend, earns financing on the short proceeds
+    assert pnl == pytest.approx(-50.0 * 1.0 - 50.0 * 0.5 + 50.0 * 100.0 * 0.05 / 365, abs=1e-12)
+    h3, pnl3, _ = hedge_step(50.0, 50.0, False, 100.0, 99.5, 0.5, 0.0, 0.0, 0.02, Costs())
+    assert pnl3 == pytest.approx(0.0, abs=1e-12)  # long stock over the ex-date: price drop offset by the dividend
     assert cost == pytest.approx(30.0 * (0.01 + 0.0035), abs=1e-12)
     h2, _, c2 = hedge_step(-50.0, -80.0, False, 100.0, 101.0, 0.0, 0.05, 1 / 365, 0.02, Costs())
     assert h2 == -50.0 and c2 == 0.0
@@ -59,7 +62,10 @@ def test_hedge_mechanics_match_v1_exactly(mode, legacy4, golden, spyth_root):
     h, pnl, cost, n = run_hedge(o.opt_delta.to_numpy(float), o.S.to_numpy(float), sn.uspr.reindex(g).to_numpy(float),
                                 g.values, rates, divs, reb, Costs(), 0, len(g) - 1)
     assert n == nreb == golden[f"v1_1x1_{mode}_rebalances"]
-    assert np.allclose(pnl, o.stk_pnl, atol=1e-9, rtol=0) and np.allclose(cost, o.stk_cost, atol=1e-9, rtol=0)
+    hp = np.r_[0.0, h[:-1]]
+    legacy = pnl - 2.0 * hp * divs  # the study charged -h*div (reversed dividend sign)
+    assert np.allclose(legacy, o.stk_pnl, atol=1e-9, rtol=0) and np.allclose(cost, o.stk_cost, atol=1e-9, rtol=0)
+    assert (np.abs(hp * divs) > 0).sum() >= 40  # the correction is real: dividends hit a held hedge every quarter
     assert np.allclose(h, o.hedge_sh, atol=1e-9, rtol=0)
 
 
@@ -70,10 +76,11 @@ V1_INPUT_TOL = {"none": 1e-6, "daily": 1.5e-3, "hourly": 1.5e-3}
 
 
 @pytest.mark.parametrize("mode,hedge", [("none", "none"), ("daily", "daily"), ("hourly", "intraday")])
-def test_golden_v1_1x1(mode, hedge, legacy4, golden, rolls):
+def test_golden_v1_1x1(mode, hedge, legacy4, golden, rolls, legacy_div_adjust):
     st, mk = legacy4
     res = run(Strategy("SPY", rolls, V1, FromSchedule(), Contracts(1), hedge=Hedge(mode=hedge)), st, mk)
-    assert abs(res.daily.ret.sum() - golden[f"v1_1x1_{mode}_sum_ret"]) < V1_INPUT_TOL[mode]
+    adj = legacy_div_adjust(res, mk) if mode != "none" else 0.0
+    assert abs(res.daily.ret.sum() - adj - golden[f"v1_1x1_{mode}_sum_ret"]) < V1_INPUT_TOL[mode]
     assert abs(res.qa["rebalances"] - golden[f"v1_1x1_{mode}_rebalances"]) <= 2
     assert res.qa["spot_missing_ts"] == 1  # 2021-05-05 11:30 has no underlying quote: skipped by the hedge
 

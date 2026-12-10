@@ -12,9 +12,9 @@ MIN_TRADE = 1e-9  # shares: smaller changes are not traded
 
 def hedge_step(h_prev: float, target: float, rebalance: bool, S_prev: float, S: float, div: float, r: float,
                dt: float, spot_spread: float, costs: Costs) -> tuple[float, float, float]:
-    """Carry h_prev over (prev, now]: price move, dividends paid on short stock (received on long), financing at r.
-    Then, if rebalance, trade to target. Returns (h, stk_pnl, stk_cost)."""
-    pnl = h_prev * (S - S_prev) - h_prev * div - h_prev * S_prev * r * dt
+    """Carry h_prev over (prev, now]: price move, dividends (+h*div: received long, paid short), financing at r
+    (long pays, short earns). Then, if rebalance, trade to target. Returns (h, stk_pnl, stk_cost)."""
+    pnl = h_prev * (S - S_prev) + h_prev * div - h_prev * S_prev * r * dt
     if not rebalance:
         return h_prev, pnl, 0.0
     chg = abs(target - h_prev)
@@ -35,7 +35,7 @@ def _hedge_kernel(book_delta, spot, spot_spread, t_sec, rates, divs, rebalance, 
         if not started:
             S_prev, t_prev, started = S, t_sec[i], True
         dt = (t_sec[i] - t_prev) / (365 * 24 * 3600)
-        pnl = h * (S - S_prev) - h * div_acc - h * S_prev * rates[i] * dt
+        pnl = h * (S - S_prev) + h * div_acc - h * S_prev * rates[i] * dt
         c = 0.0
         if rebalance[i]:
             target = -book_delta[i]

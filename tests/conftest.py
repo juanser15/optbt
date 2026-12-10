@@ -50,3 +50,23 @@ def legacy_market(store_root, spyth_root):
 @pytest.fixture(scope="session")
 def rolls(spyth_root):
     return RollDates.from_csv(str(spyth_root / "rolls.csv"))
+
+
+@pytest.fixture(scope="session")
+def legacy_div_adjust():
+    import numpy as np
+
+    def legacy_div_sign_adjust(res, market) -> float:
+        """The 2026-12-10 hedged studies charged dividends with the wrong sign (-h*div). Return the sum_ret the engine
+        must drop to land on those studies: 2 * sum(h_prev * div) / notional over ex-date snapshots."""
+        h = res.extra["hedge_shares"]
+        hp = h.shift(1).fillna(0.0)
+        days = h.index.normalize().values
+        adj = 0.0
+        for d, a in market.dividends.items():
+            k = np.searchsorted(days, np.datetime64(d))
+            if k < len(h):
+                adj += 2.0 * hp.iloc[k] * a / res.daily.notional.iloc[k]
+        return adj
+
+    return legacy_div_sign_adjust

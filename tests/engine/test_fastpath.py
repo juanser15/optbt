@@ -51,7 +51,7 @@ def test_unit_aggregates_are_reused_across_weights(daily_store, legacy_market, r
 
 # daily: hedge mechanics are proven exact in test_hedge; the residual (~3.6e-4) is the v1-input quirk scaled by 3:2
 @pytest.mark.parametrize("mode,tol", [("none", 1e-6), ("daily", 5e-4)])
-def test_golden_sweep_3P2C(mode, tol, golden, spyth_root, rolls):
+def test_golden_sweep_3P2C(mode, tol, golden, spyth_root, rolls, legacy_div_adjust):
     """Ratio sweep 3P:2C on the v1 4-leg input; tolerance as for the v1 goldens (see test_hedge.V1_INPUT_TOL)."""
     if not (LEGACY4 / "underlying=SPY").exists():
         pytest.skip("store_legacy4 not built")
@@ -62,7 +62,8 @@ def test_golden_sweep_3P2C(mode, tol, golden, spyth_root, rolls):
     hedge = {"none": "none", "daily": "daily"}[mode]
     res = run_static(Strategy("SPY", rolls, V1, FromSchedule(), Contracts(1), hedge=Hedge(mode=hedge)), st, mk)
     d = res.daily.ret.groupby(res.daily.index.normalize()).sum()
-    assert abs(d.mean() * 252 - golden[f"sw_3P2C_{mode}_ann_pnl"]) < tol
+    adj = legacy_div_adjust(res, mk) if mode != "none" else 0.0
+    assert abs((d.sum() - adj) / len(d) * 252 - golden[f"sw_3P2C_{mode}_ann_pnl"]) < tol
 
 
 def test_fastpath_flags_match_loop(daily_store, legacy_market):
