@@ -41,6 +41,16 @@ def sg_signals(spyth_root):
     return pd.read_parquet(spyth_root / "sg_features.parquet")
 
 
+@pytest.fixture(scope="module")
+def sg_signals_at_snapshot(sg_signals, daily_store):
+    """The signals study read each day's features at that day's 15:30 (13:15) snapshot. Stamping the rows with the
+    snapshot time states that claim explicitly (note: rv21, hence wing_cost, used the same day's 16:00 close)."""
+    F = sg_signals.copy()
+    snap = pd.Series(daily_store.calendar, index=daily_store.calendar.normalize())
+    F.index = pd.DatetimeIndex(snap.reindex(F.index).values)
+    return F[F.index.notna()]
+
+
 def _legacy_expiry_artifact(res, store) -> float:
     """sg_engine marked a book past its expiry at the last mid and paid an exit commission at the next roll; the
     engine settles at intrinsic (no trade). Return the legacy-minus-engine sum_ret this explains."""
@@ -67,14 +77,16 @@ def test_golden_S_P10_delta(golden, daily_store, legacy_market, rolls):
     _sg(golden, daily_store, legacy_market, rolls, s, "S_P10_delta")
 
 
-def test_golden_D1_size(golden, daily_store, legacy_market, rolls, sg_signals):
+def test_golden_D1_size(golden, daily_store, legacy_market, rolls, sg_signals_at_snapshot):
+    sg_signals = sg_signals_at_snapshot
     bud = Budget(lambda ts, row, notional: MULT[terc(row["wing_cost_rk"])] * 0.001 * notional)
     s = Strategy("SPY", rolls, TS["P10"], FromSchedule(), bud, rules=SG_RULES, signals=sg_signals)
     res = _sg(golden, daily_store, legacy_market, rolls, s, "D1_size")
     assert not np.allclose(res.ledger.qty.abs(), 1.0)  # budget sizing really scaled the trades
 
 
-def test_golden_D3_term(golden, daily_store, legacy_market, rolls, sg_signals):
+def test_golden_D3_term(golden, daily_store, legacy_market, rolls, sg_signals_at_snapshot):
+    sg_signals = sg_signals_at_snapshot
     def tenor(row):
         t = row["term"] if row is not None else 0.9
         return FromSchedule() if t < 0.90 else NearestMonthly(35)
@@ -136,3 +148,20 @@ def test_restrike_keeps_zero_premium_with_sizing(daily_store, legacy_market, rol
               for r in new.itertuples())
     assert abs(net) < 1e-9
     assert sorted(new.qty[new.qty < 0]) == [-2.0, -2.0]
+
+
+def test_date_only_signals_are_used_from_the_next_day(daily_store, legacy_market, rolls, sg_signals):
+    F = sg_signals.copy()  # date-stamped rows: assumed available only after that day's close
+    seen = []
+
+    def budget(ts, row, n):
+        if row is None:  # first roll: no row dated before 2012-03-01
+            assert ts.normalize() <= F.index[0]
+        else:
+            seen.append((ts, row.name))
+        return 0.001 * n
+    run(Strategy("SPY", rolls, TS["P10"], FromSchedule(), Budget(budget), signals=F), daily_store, legacy_market,
+        end="2013-12-31")
+    assert seen and all(name < ts.normalize() for ts, name in seen)
+    assert all(F.index[F.index.get_loc(name) + 1] == ts.normalize() or name == F.index[F.index < ts.normalize()][-1]
+               for ts, name in seen)

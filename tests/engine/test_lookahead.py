@@ -35,9 +35,9 @@ def test_lookahead_P10_delta(hedge, daily_store, legacy_market, rolls):
 
 def test_lookahead_D1(daily_store, legacy_market, rolls, spyth_root):
     F = pd.read_parquet(spyth_root / "sg_features.parquet")
-    terc = lambda x: 1 if not pd.notna(x) else (0 if x < 1 / 3 else (2 if x > 2 / 3 else 1))  # noqa: E731
+    terc = lambda x: 1 if x is None or not pd.notna(x) else (0 if x < 1 / 3 else (2 if x > 2 / 3 else 1))  # noqa: E731
     s = Strategy("SPY", rolls, (Leg("P", delta=-0.10),), FromSchedule(),
-                 Budget(lambda ts, row, n: MULT[terc(row["wing_cost_rk"])] * 0.001 * n),
+                 Budget(lambda ts, row, n: MULT[terc(row["wing_cost_rk"] if row is not None else None)] * 0.001 * n),
                  rules=(DeltaTrigger(), MinResetGap(7), NoResetBelowDTE(10)), signals=F)
     st2, mk2 = perturb_after(daily_store, T, seed=11), perturb_market_after(legacy_market, T, seed=11)
     F2 = F.copy()

@@ -39,6 +39,11 @@ class _Run:
         self.last_reset = None
         sig = strategy.signals if isinstance(strategy.signals, pd.DataFrame) else None
         self.signals = sig
+        self._sig_dated = False
+        if sig is not None and len(sig):
+            if not sig.index.is_monotonic_increasing:
+                raise ValueError("signals index must be sorted")
+            self._sig_dated = bool((sig.index == sig.index.normalize()).all())
         self.cal = store.calendar
         n = len(self.cal)
         self.i_start = 0 if start is None else int(np.searchsorted(self.cal.values, np.datetime64(pd.Timestamp(start))))
@@ -57,6 +62,8 @@ class _Run:
                        early_exercise_flags=0, parity_resid_median=np.nan)
         self.cal_days = self.cal.normalize()
         self.day_n = self.cal_days.values.astype("datetime64[D]").astype(np.int64)  # calendar day numbers
+        if self._sig_dated:
+            self._sig_pos = np.searchsorted(self.signals.index.values, self.cal_days.values, "left") - 1
         div = market.dividends
         # first calendar position on or after each ex-date
         self.div_at = {int(k): float(a) for k, a in zip(np.searchsorted(self.cal_days.values, div.index.values), div.values)
@@ -206,13 +213,17 @@ class _Run:
 
     # ---- sizing and signals ---------------------------------------------------------------------------------
     def row(self, i: int):
-        """signal row for calendar position i: exact snapshot or calendar-day match, never carried from earlier days"""
+        """Signal row usable at calendar position i (no look-ahead):
+        - rows stamped with a time are used at the snapshot with exactly that timestamp;
+        - date-only rows (midnight) are assumed available after that day's close, so snapshot i sees the latest
+          date-only row dated strictly before its own day."""
         if self.signals is None:
             return None
-        for key in (self.cal[i], self.cal_days[i]):
-            if key in self.signals.index:
-                return self.signals.loc[key]
-        return None
+        if self._sig_dated:
+            k = self._sig_pos[i]
+            return self.signals.iloc[k] if k >= 0 else None
+        ts = self.cal[i]
+        return self.signals.loc[ts] if ts in self.signals.index else None
 
     def size(self, book: Book, i: int, row) -> None:
         sz = self.s.sizing
