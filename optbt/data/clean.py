@@ -12,6 +12,15 @@ STUB_MULT = 4.0        # ... if the spread is also > STUB_MULT x trailing median
 MED_WINDOW, MED_MIN = 21, 3
 
 
+def _source_hash() -> str:
+    import hashlib
+    from pathlib import Path
+    return hashlib.sha256(Path(__file__).read_bytes()).hexdigest()[:12]
+
+
+CLEAN_VERSION = _source_hash()  # cleaned-series caches are keyed by this, so a rule change never serves stale series
+
+
 def clean_contract(df: pd.DataFrame, calendar: pd.DatetimeIndex) -> pd.DataFrame:
     """Clean one contract's quotes onto the clock calendar.
 

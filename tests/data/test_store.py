@@ -52,3 +52,9 @@ def test_tenor_helpers(store):
     assert (pd.Timestamp(e35) - ts.normalize()).days >= 35
     assert all((pd.Timestamp(e) - ts.normalize()).days < 35 for e in ex if e < e35)
     assert store.target_dte(ts, 91, ex) == min(ex, key=lambda e: abs((pd.Timestamp(e) - ts.normalize()).days - 91))
+
+
+def test_series_cache_is_keyed_by_cleaning_code(store):
+    from optbt.data.clean import CLEAN_VERSION
+    assert len(CLEAN_VERSION) == 12
+    assert store.cache_root.name == f"{store.data_version}-{CLEAN_VERSION}"

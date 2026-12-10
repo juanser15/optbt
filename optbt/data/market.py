@@ -92,6 +92,24 @@ class MarketData:
         self.spot_series = spot.astype(float)
         self.spot_source_series = source
         self.spot_spread_series = spread.fillna(SPOT_SPREAD_FALLBACK).astype(float)
+        self.params = dict(parity_min_dte=parity_min_dte, overlap_days=overlap_days, override_source=override_source)
+
+    @property
+    def version(self) -> str:
+        """Hash of every market input a run reads: chain data version, spot (incl. fills/overrides) and its sources,
+        spot spreads, rates, dividends, closes and the fill parameters."""
+        import hashlib
+        key = (self.data_version, id(self.spot_series), id(self.spot_spread_series), id(self.dividends))
+        cached = self.__dict__.get("_version_cache")
+        if cached and cached[0] == key:
+            return cached[1]
+        h = hashlib.sha256(self.data_version.encode())
+        for x in (self.spot_series, self.spot_spread_series, self._irx, self.dividends, self._close):
+            h.update(pd.util.hash_pandas_object(x, index=True).values.tobytes())
+        h.update(self.spot_source_series.astype(str).str.cat(sep="|").encode())
+        h.update(repr(sorted(self.params.items())).encode())
+        self._version_cache = (key, h.hexdigest()[:12])
+        return self._version_cache[1]
 
     # ---- chain aggregates -------------------------------------------------------------------------------------
     def _chain_spot(self, mk: Path) -> pd.DataFrame:

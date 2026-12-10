@@ -67,3 +67,14 @@ def test_early_exercise_flag(daily_store, legacy_market):
     ev = res.events[res.events.kind == "early_exercise_risk"]
     assert len(ev) >= 1 and ev.ts.iloc[0] == pd.Timestamp("2013-03-15 15:30")
     assert res.qa["early_exercise_flags"] == len(ev)
+
+
+def test_meta_tracks_market_inputs_and_run_options(daily_store, legacy_market, store_root, rolls):
+    from optbt.data.market import MarketData
+    plain = MarketData(str(store_root), clock="daily")
+    s = _strat(TS_LEGS["P10"], rolls)
+    a, b = run(s, daily_store, legacy_market), run(s, daily_store, plain, close_at_end=False)
+    assert a.meta["market_version"] != b.meta["market_version"]
+    assert a.meta["close_at_end"] is True and b.meta["close_at_end"] is False
+    assert a.meta["engine"] in ("fast", "loop")
+    assert a.meta["code_version"].endswith("-dirty") or len(a.meta["code_version"]) >= 7

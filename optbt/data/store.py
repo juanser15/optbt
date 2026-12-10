@@ -8,7 +8,7 @@ import duckdb
 import numpy as np
 import pandas as pd
 
-from optbt.data.clean import clean_contract
+from optbt.data.clean import CLEAN_VERSION, clean_contract
 from optbt.data.manifest import data_version, read_manifests
 
 PICK_MAX_REL_SPREAD, PICK_MAX_ABS_SPREAD = 0.9, 0.20
@@ -49,6 +49,7 @@ class ChainStore:
         self.data_version = data_version(read_manifests(part))
         self.cache_dir = cache_dir
         self.cache_hits = 0
+        self.cache_root = Path(cache_dir) / f"{self.data_version}-{CLEAN_VERSION}" if cache_dir else None
         df = self._load(part)
         self.calendar = pd.DatetimeIndex(np.unique(df["ts"].values), name="ts")
         self._ts_i = np.searchsorted(self.calendar.values, df["ts"].values).astype(np.int32)
@@ -162,8 +163,8 @@ class ChainStore:
         if key in self._series:
             return self._series[key]
         path = None
-        if self.cache_dir:
-            path = Path(self.cache_dir) / self.data_version / f"{expiry}_{type}_{strike:g}.npz"
+        if self.cache_root is not None:
+            path = self.cache_root / f"{expiry}_{type}_{strike:g}.npz"
             if path.exists():
                 with np.load(path) as z:
                     cs = ContractSeries(**{f.name: z[f.name] for f in fields(ContractSeries)})

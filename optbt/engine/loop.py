@@ -24,9 +24,14 @@ from optbt.spec.strategy import (Budget, Contracts, FromSchedule, Premium, Vega,
 
 @lru_cache(maxsize=1)
 def code_version() -> str:
+    """git commit of the package, suffixed -dirty when tracked files under optbt/ differ from it"""
+    here = Path(__file__).resolve().parents[1]
     try:
-        return subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=Path(__file__).resolve().parent,
-                              capture_output=True, text=True, timeout=5).stdout.strip() or "unknown"
+        head = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=here, capture_output=True, text=True,
+                              timeout=5).stdout.strip() or "unknown"
+        dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no", "--", str(here)], cwd=here,
+                               capture_output=True, text=True, timeout=5).stdout.strip()
+        return head + ("-dirty" if dirty else "")
     except (OSError, subprocess.SubprocessError):
         return "unknown"
 
@@ -360,7 +365,8 @@ class _Run:
             self.qa["parity_resid_n"] = int(len(pr))
         src = self.mkt.spot_source_series.reindex(daily.index)
         self.qa["parity_spot_days"] = int(src.isin(["parity", "parity_legacy"]).sum())
-        meta = dict(data_version=self.store.data_version, config_hash=self.s.config_hash(), code_version=code_version(),
+        meta = dict(data_version=self.store.data_version, market_version=self.mkt.version,
+                    config_hash=self.s.config_hash(), code_version=code_version(), close_at_end=self.close_at_end,
                     clock=self.store.clock, start=str(self.cal[sl][0]) if len(daily) else None,
                     end=str(self.cal[self.i_end]))
         extra = {"book_delta_shares": pd.Series(self.book_delta[sl], index=daily.index),
