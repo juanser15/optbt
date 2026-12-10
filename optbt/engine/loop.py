@@ -186,8 +186,14 @@ class _Run:
             self.open_fail = f"{expiry}: the entry snapshot is the last one on or before expiry"
             return None
         picked = []
-        for j, lg in enumerate(legs):
-            if lg.delta is not None:
+        check_gamma_neutral(legs)
+        order = sorted(range(len(legs)), key=lambda j_: bool(legs[j_].gamma_match))  # gamma_match leg last
+        for j in order:
+            lg = legs[j]
+            if lg.gamma_match:
+                g_other = sum(float(lg_.qty) * float(cs_.gamma[cs_.at(i)]) for _, lg_, _, cs_ in picked)
+                k = self.store.pick_gamma(ts, expiry, lg.type, -g_other / float(lg.qty), self.spot[i])
+            elif lg.delta is not None:
                 k = self.store.pick(ts, expiry, lg.type, lg.delta)
                 if k is None:  # vendor greeks may be missing that day: own IV/delta from the mid quotes
                     day = self.cal_days[i]
@@ -211,6 +217,7 @@ class _Run:
                 self.open_fail = f"stale quote for {lg.type}{k:g} {expiry} ({int(cs.stale_days[cs.at(i)])} steps)"
                 return None
             picked.append((j, lg, k, cs))
+        picked.sort(key=lambda t_: t_[0])  # back to spec order
         mids = [float(cs.mid[cs.at(i)]) for _, _, _, cs in picked]
         # zero-premium ratio: premium of the numeric legs (kept quantities on a re-strike) / premium of the ratio legs
         qn = [abs(qty_override[n_]) if (qty_override is not None and qty_override[n_] is not None)

@@ -49,25 +49,32 @@ class RollDates:
 class Leg:
     """One option leg, selected by exactly one of delta / moneyness (K/S) / strike.
     qty: contracts (signed), or "zero_premium" = (premium of the 35-delta shorts) / (premium of the 10-delta longs),
-    or "gamma_neutral" = the long quantity that makes the book's vendor gamma 0 at entry (one such leg per book)."""
+    or "gamma_neutral" = the long quantity that makes the book's vendor gamma 0 at entry (one such leg per book).
+    gamma_match=True picks this leg's strike (out of the money: calls above spot, puts below) so that its vendor gamma
+    times qty offsets the other legs' gamma as closely as the listed strikes allow (one such leg, numeric qty)."""
     type: str
     delta: float | None = None
     moneyness: float | None = None
     strike: float | None = None
     qty: Union[float, str] = 1
+    gamma_match: bool = field(default=False, metadata={"canon_omit_default": True})
 
     def __post_init__(self):
         if self.type not in ("C", "P"):
             raise ValueError(f"Leg.type must be 'C' or 'P', got {self.type!r}")
-        n = sum(x is not None for x in (self.delta, self.moneyness, self.strike))
+        n = sum(x is not None for x in (self.delta, self.moneyness, self.strike)) + int(bool(self.gamma_match))
         if n != 1:
-            raise ValueError(f"Leg needs exactly one of delta/moneyness/strike, got {n}")
+            raise ValueError(f"Leg needs exactly one of delta/moneyness/strike/gamma_match, got {n}")
         if isinstance(self.qty, str) and self.qty not in ("zero_premium", "gamma_neutral"):
             raise ValueError(f"Leg.qty must be a number, 'zero_premium' or 'gamma_neutral', got {self.qty!r}")
 
 
 def check_gamma_neutral(legs) -> None:
-    """A gamma_neutral book has exactly one gamma_neutral leg, at least one numeric leg and no zero_premium leg."""
+    """A gamma_neutral book has exactly one gamma_neutral leg, at least one numeric leg and no zero_premium leg; a
+    gamma_match book has one gamma_match leg with a numeric qty and at least one other leg."""
+    gm = [l for l in legs if l.gamma_match]
+    if gm and (len(gm) > 1 or isinstance(gm[0].qty, str) or len(legs) < 2):
+        raise ValueError("a gamma_match book needs exactly one gamma_match leg (numeric qty) and at least one other leg")
     gn = sum(l.qty == "gamma_neutral" for l in legs)
     if gn == 0:
         return
@@ -206,7 +213,9 @@ def _canon(x, seen: set | None = None):
     """JSON-able, process-independent canonical form used for config hashes."""
     seen = set() if seen is None else seen
     if is_dataclass(x) and not isinstance(x, type):
-        return {"__type__": type(x).__name__, **{f.name: _canon(getattr(x, f.name), seen) for f in fields(x)}}
+        return {"__type__": type(x).__name__, **{f.name: _canon(getattr(x, f.name), seen) for f in fields(x)
+                                                 if not (f.metadata.get("canon_omit_default")
+                                                         and getattr(x, f.name) == f.default)}}
     if isinstance(x, pd.DataFrame):
         return {"__frame__": hashlib.sha256(pd.util.hash_pandas_object(x, index=True).values.tobytes()
                                             + ",".join(map(str, x.columns)).encode()).hexdigest()}
@@ -270,6 +279,6 @@ class Strategy:
         passive = (MinResetGap, NoResetBelowDTE)
         return (all(isinstance(r, passive) for r in self.rules) and not self.hooks
                 and isinstance(self.sizing, Contracts) and not isinstance(self.tenor, TenorRule)
-                and all(not isinstance(l.qty, str) for l in self.legs)
+                and all(not isinstance(l.qty, str) and not l.gamma_match for l in self.legs)
                 and not any(isinstance(r, KeepIf) for r in self.rules)
                 and self.hedge.delta == "chain" and self.leg_rule is None)

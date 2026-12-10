@@ -171,6 +171,18 @@ class ChainStore:
         dist = np.where(ok, np.abs(self._delta[s:e] - delta), np.inf)
         return float(self._strike[s + int(np.argmin(dist))])
 
+    def pick_gamma(self, ts, expiry: str, type: str, gamma: float, spot: float) -> float | None:
+        """Out-of-the-money strike (calls above spot, puts below) whose vendor gamma is nearest `gamma`."""
+        sl = self._slice(ts, expiry, type)
+        if sl is None or not np.isfinite(spot) or not np.isfinite(gamma):
+            return None
+        s, e = sl
+        K = self._strike[s:e]
+        ok = self._eligible(s, e) & np.isfinite(self._gamma[s:e]) & ((K > spot) if type == "C" else (K < spot))
+        if not ok.any():
+            return None
+        return float(K[int(np.argmin(np.where(ok, np.abs(self._gamma[s:e] - gamma), np.inf)))])
+
     def pick_own_delta(self, ts, expiry: str, type: str, delta: float, spot: float, r: float, q: float) -> float | None:
         """Delta pick from own Black-Scholes delta at the IV implied by each mid quote (for days whose vendor
         greeks are missing). T counts to 16:00 on expiry, in years of 365 days."""
