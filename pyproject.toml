@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "optbt"
+version = "0.1.0"
+description = "Options backtester for own research"
+requires-python = ">=3.11"
+dependencies = ["numpy", "pandas", "pyarrow", "duckdb", "numba", "scipy"]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[tool.setuptools.packages.find]
+include = ["optbt*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
