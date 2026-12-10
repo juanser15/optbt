@@ -154,7 +154,8 @@ class ChainStore:
         bid, ask, dl = self._bid[s:e], self._ask[s:e], self._delta[s:e]
         mid, spr = (bid + ask) / 2.0, ask - bid
         with np.errstate(divide="ignore", invalid="ignore"):
-            return (bid > 0) & (dl != 0) & ((spr / mid < PICK_MAX_REL_SPREAD) | (spr < PICK_MAX_ABS_SPREAD))
+            return ((bid > 0) & np.isfinite(dl) & (dl != 0)
+                    & ((spr / mid < PICK_MAX_REL_SPREAD) | (spr < PICK_MAX_ABS_SPREAD)))
 
     def pick(self, ts, expiry: str, type: str, delta: float) -> float | None:
         sl = self._slice(ts, expiry, type)
@@ -168,6 +169,8 @@ class ChainStore:
         return float(self._strike[s + int(np.argmin(dist))])
 
     def pick_moneyness(self, ts, expiry: str, type: str, k_over_s: float, spot: float) -> float | None:
+        if not np.isfinite(spot) or spot <= 0:
+            return None
         sl = self._slice(ts, expiry, type)
         if sl is None:
             return None

@@ -24,6 +24,8 @@ def check_run(result: RunResult, tol: float = 1e-9) -> list[str]:
         out.append(f"NaN price in ledger on {int(led.price.isna().sum())} trades")
     if d[["opt_pnl", "opt_cost", "stk_pnl", "stk_cost", "pnl"]].isna().any().any():
         out.append("NaN in daily P&L components")
+    if d.ret.isna().any():
+        out.append(f"NaN ret on {int(d.ret.isna().sum())} snapshots")
     resid = (d.pnl - (d.opt_pnl - d.opt_cost + d.stk_pnl - d.stk_cost)).abs()
     if (resid > tol).any():
         out.append(f"pnl identity broken on {int((resid > tol).sum())} snapshots (max {resid.max():.3g})")

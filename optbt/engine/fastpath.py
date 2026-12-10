@@ -57,7 +57,8 @@ class _Static(_Run):
                 spr = float(p.series.spr[k]) if k >= 0 else np.nan
                 mid = float(p.series.mid[k]) if k >= 0 else np.nan
                 cost[j, i] += ucost(spr)
-                trades.append((i, j, p.expiry, p.type, p.strike, -1, mid, spr, ucost(spr), reason))
+                stale = int(p.series.stale_days[k]) if k >= 0 else -1
+                trades.append((i, j, p.expiry, p.type, p.strike, -1, mid, spr, ucost(spr), reason, stale))
 
         for r, (i0, sexp) in enumerate(R):
             i1 = R[r + 1][0] if r + 1 < len(R) else self.i_end
@@ -67,14 +68,15 @@ class _Static(_Run):
                 close(held, i0, "close")
             held = None
             if book is None:
-                self.event(i0, "skip_roll", f"no two-sided quote for a target leg on {expiry}")
+                self.event(i0, "skip_roll", self.open_fail or f"no expiry for the tenor rule at {self.cal[i0]}")
                 self.qa["skipped_rolls"] += 1
+                delta[:, i0] = 0.0  # flat: the hedge unwinds at its next rebalance
                 continue
             for j, p in enumerate(book.legs):
                 k = p.series.at(i0)
                 spr, mid = float(p.series.spr[k]), float(p.series.mid[k])
                 cost[j, i0] += ucost(spr)
-                trades.append((i0, j, p.expiry, p.type, p.strike, +1, mid, spr, ucost(spr), "open"))
+                trades.append((i0, j, p.expiry, p.type, p.strike, +1, mid, spr, ucost(spr), "open", 0))
             self.event(i0, "roll", f"{expiry}")
             self.notional[i0] = book.notional
             # settlement index inside (i0, i1]
@@ -102,17 +104,22 @@ class _Static(_Run):
                     flags[j] += [(int(i), f"short deep ITM put {p.strike:g} {p.expiry} near expiry") for i in hit]
                 if i_set is not None:
                     S = self.spot[i_set]
+                    if not np.isfinite(S):
+                        ok = np.flatnonzero(np.isfinite(self.spot[:i_set + 1]))
+                        S = self.spot[ok[-1]] if len(ok) else np.nan
                     intr = max(p.strike - S, 0.0) if p.type == "P" else max(S - p.strike, 0.0)
                     pnl[j, i_set] += 100.0 * intr - m[-1]
                     delta[j, i_set:i1 + 1] = 0.0
-                    trades.append((i_set, j, p.expiry, p.type, p.strike, -1, intr, 0.0, 0.0, "expiry"))
+                    trades.append((i_set, j, p.expiry, p.type, p.strike, -1, intr, 0.0, 0.0, "expiry", 0))
             if i_set is not None:
                 book.settled = True
-                self.event(i_set, "expiry_settle", f"{book.expiry} S={self.spot[i_set]:.4f}")
+                Sx = self.spot[i_set] if np.isfinite(self.spot[i_set]) else self.spot[np.flatnonzero(np.isfinite(self.spot[:i_set + 1]))[-1]]
+                self.event(i_set, "expiry_settle", f"{book.expiry} S={Sx:.4f}")
                 self.qa["expiry_settles"] += 1
             held = book
         if self.close_at_end and held is not None and not held.settled:
             close(held, self.i_end, "close")
+            delta[:, self.i_end] = 0.0  # stock hedge unwound with the options
         U = UnitAgg(pnl, cost, delta, self.notional.copy(), trades, list(self.events), dict(self.qa),
                     flags, stale, stub)
         U.extra["breaches"] = breaches
@@ -137,12 +144,13 @@ class _Static(_Run):
         sf = self.s.costs.spread_frac
         T = U.extra.get("trades_arr")
         if T is None:
-            cols = list(zip(*U.trades)) if U.trades else [[] for _ in range(10)]
+            cols = list(zip(*U.trades)) if U.trades else [[] for _ in range(11)]
             T = U.extra["trades_arr"] = dict(i=np.array(cols[0], np.int64), j=np.array(cols[1], np.int64),
                                              expiry=np.array(cols[2], object), type=np.array(cols[3], object),
                                              strike=np.array(cols[4], float), sign=np.array(cols[5], float),
                                              mid=np.array(cols[6], float), spr=np.array(cols[7], float),
                                              uc=np.array(cols[8], float), reason=np.array(cols[9], object),
+                                             stale=np.array(cols[10], np.int64),
                                              order=np.argsort(np.array(cols[0], np.int64), kind="stable"))
         o = T["order"]
         qty = T["sign"] * q[T["j"]]
@@ -150,7 +158,8 @@ class _Static(_Run):
                       T["mid"] + np.sign(qty) * sf * np.where(np.isfinite(T["spr"]), T["spr"], 0.0))
         self.ledger = pd.DataFrame({"ts": self.cal.values[T["i"][o]], "expiry": T["expiry"][o], "type": T["type"][o],
                                     "strike": T["strike"][o], "qty": qty[o], "price": px[o], "spr": T["spr"][o],
-                                    "cost": np.abs(q[T["j"]])[o] * T["uc"][o], "reason": T["reason"][o]})
+                                    "cost": np.abs(q[T["j"]])[o] * T["uc"][o], "reason": T["reason"][o],
+                                    "stale": T["stale"][o]})
         self.hedge_pass()
         res = self.result()
         res.meta["engine"] = "fast"

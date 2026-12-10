@@ -19,14 +19,29 @@ def _con() -> duckdb.DuckDBPyConnection:
     return c
 
 
+def gap_windows(cal: pd.DatetimeIndex, missing: np.ndarray, overlap_days: int) -> list[tuple[np.ndarray, np.ndarray]]:
+    """Contiguous runs of missing spot and, for each, the positions of chain snapshots within overlap_days BEFORE the
+    run's first snapshot (its bias window; empty when the gap opens the calendar). Never looks past the gap start."""
+    idx = np.flatnonzero(missing)
+    if not len(idx):
+        return []
+    ok = np.flatnonzero(~missing)
+    win = np.timedelta64(overlap_days, "D")
+    out = []
+    for g in np.split(idx, np.flatnonzero(np.diff(idx) > 1) + 1):
+        t0 = cal.values[g[0]]
+        out.append((g, ok[(cal.values[ok] < t0) & (cal.values[ok] >= t0 - win)]))
+    return out
+
+
 class MarketData:
     """Per-snapshot spot and daily rates/dividends for one underlying and one clock.
 
     spot: median of (spot_bid+spot_ask)/2 over chain rows with spot_bid > 0 at ts (source "chain").
     Where the chain has no underlying quote: put-call parity forward from the 3 strikes with smallest |C-P| on the
     nearest expiry with >= parity_min_dte calendar days, F = K + (C-P)e^{rT}, spot = F e^{-rT} + PV(dividends with
-    ex-date before expiry, from the dividend calendar), minus the mean parity-minus-chain gap on chain snapshots within
-    overlap_days before the gap (after it only if none exist before; source "parity", counted in qa).
+    ex-date before expiry, from the dividend calendar), minus that gap's own bias: the mean parity-minus-chain difference
+    on chain snapshots within overlap_days before it (0, counted as unestimated, when none exist; source "parity").
     spot_override: externally supplied spot per ts (source = override_source), wins over both.
     rate: 3M T-bill (irx/100, as of the day, continuous use). qyield: trailing 365-day dividends / close.
     """
@@ -57,30 +72,27 @@ class MarketData:
                                          "spot_spread_crossed_ts": int(crossed.sum())}
         miss = spot.isna()
         if miss.any():
-            gap = self._cal[miss.values]
-            ok = self._cal[~miss.values]
-            # bias window: chain snapshots within overlap_days BEFORE each gap run (causal); after only if none before
-            starts = gap[np.r_[True, ~np.isin(self._cal.get_indexer(gap[:-1]) + 1, self._cal.get_indexer(gap[1:]))]] \
-                if len(gap) > 1 else gap
-            win = np.timedelta64(overlap_days, "D")
-            before = ok[np.any([(ok < g) & (ok >= g - win) for g in starts], axis=0)] if len(ok) else ok
-            side = "before"
-            if len(before) == 0:
-                dist = np.min(np.abs(ok.values[:, None] - gap.values[None, :]), axis=1) if len(ok) else np.array([])
-                before, side = ok[dist <= win], "after"
-            overlap = before
-            self.qa["parity_overlap_side"] = side
-            self.qa["parity_overlap_last_ts"] = overlap.max() if len(overlap) else pd.NaT
-            par = self._parity(gap.append(overlap), parity_min_dte)
-            if len(overlap):
-                d = (par.reindex(overlap) - spot.reindex(overlap)).dropna()
-                self.parity_bias = float(d.mean()) if len(d) else 0.0
-                self.qa["parity_overlap_n"] = int(len(d))
-                self.qa["parity_overlap_mae"] = float((d - self.parity_bias).abs().mean()) if len(d) else np.nan
-            fill = par.reindex(gap) - self.parity_bias
-            spot[gap] = fill.values
-            source[gap] = np.where(fill.notna().values, "parity", "")
-            self.qa["parity_spot_ts"] = int(fill.notna().sum())
+            W = gap_windows(self._cal, miss.values, overlap_days)
+            g_all = np.concatenate([g for g, _ in W])
+            w_all = np.concatenate([w for _, w in W]) if any(len(w) for _, w in W) else np.array([], int)
+            par = self._parity(self._cal[np.unique(np.r_[g_all, w_all]).astype(int)], parity_min_dte)
+            resid, wsum, nsum, unest, last = [], 0.0, 0, 0, pd.NaT
+            for g, w in W:
+                d = (par.reindex(self._cal[w]) - spot.iloc[w].values).dropna() if len(w) else pd.Series(dtype=float)
+                b = float(d.mean()) if len(d) else 0.0
+                unest += int(len(d) == 0)
+                fill = par.reindex(self._cal[g]) - b
+                spot.iloc[g] = fill.values
+                source.iloc[g] = np.where(fill.notna().values, "parity", "")
+                resid.append(d - b)
+                wsum, nsum = wsum + b * len(d), nsum + len(d)
+                if len(d):
+                    last = d.index.max() if pd.isna(last) else max(last, d.index.max())
+            r = pd.concat(resid) if resid else pd.Series(dtype=float)
+            self.parity_bias = wsum / nsum if nsum else 0.0
+            self.qa.update(parity_overlap_n=int(nsum), parity_overlap_mae=float(r.abs().mean()) if len(r) else np.nan,
+                           parity_overlap_side="before", parity_overlap_last_ts=last, parity_bias_unestimated=unest,
+                           parity_spot_ts=int((source.iloc[g_all] == "parity").sum()), parity_gaps=len(W))
         if spot_override is not None:
             ov = spot_override.copy()
             ov.index = pd.to_datetime(ov.index)

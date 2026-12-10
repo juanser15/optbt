@@ -72,7 +72,7 @@ def test_hedge_mechanics_match_v1_exactly(mode, legacy4, golden, spyth_root):
 # v1 input quirks the engine does not reproduce: the study kept 0/0 (no-quote) rows as zero marks and cleaned each
 # leg on its holding window; the engine treats no-quote rows as missing and cleans each contract on its own history.
 # On the knowingly contaminated v1 extract this moves a few snapshots (e.g. 2014-03-10 13:30, 2020-03-09 10:30).
-V1_INPUT_TOL = {"none": 1e-6, "daily": 1.5e-3, "hourly": 1.5e-3}
+V1_INPUT_TOL = {"none": 1e-12, "daily": 1.5e-3, "hourly": 1.5e-3}
 
 
 @pytest.mark.parametrize("mode,hedge", [("none", "none"), ("daily", "daily"), ("hourly", "intraday")])
