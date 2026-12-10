@@ -69,6 +69,13 @@ class TargetDTE:
 
 @dataclass(frozen=True)
 class NearestMonthly:
+    """Nearest standard monthly expiry (third Friday, or the Saturday after it) with >= min_dte calendar days."""
+    min_dte: int = 35
+
+
+@dataclass(frozen=True)
+class NearestExpiry:
+    """Nearest listed expiry with >= min_dte calendar days, whatever the store lists (weeklies, quarter-ends)."""
     min_dte: int = 35
 
 
@@ -79,7 +86,7 @@ class FromSchedule:
 
 @dataclass(frozen=True)
 class TenorRule:
-    """fn(signal_row) -> TargetDTE | NearestMonthly | FromSchedule, evaluated at each roll."""
+    """fn(signal_row) -> TargetDTE | NearestMonthly | NearestExpiry | FromSchedule, evaluated at each roll."""
     fn: Callable
 
 
@@ -149,7 +156,7 @@ class Strategy:
     underlying: str
     schedule: Monthly | RollDates
     legs: tuple[Leg, ...]
-    tenor: TargetDTE | NearestMonthly | FromSchedule | TenorRule
+    tenor: TargetDTE | NearestMonthly | NearestExpiry | FromSchedule | TenorRule
     sizing: Contracts | Premium | Vega | Budget = Contracts()
     rules: tuple = ()
     hedge: Hedge = Hedge()

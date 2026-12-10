@@ -4,7 +4,7 @@ import pytest
 
 from optbt.engine.loop import run
 from optbt.spec.rules import DeltaTrigger, GainTrigger, KeepIf, MinResetGap, NoResetBelowDTE, VolTrigger
-from optbt.spec.strategy import (Budget, Contracts, FromSchedule, Leg, NearestMonthly, Premium, RollDates, Strategy,
+from optbt.spec.strategy import (Budget, Contracts, FromSchedule, Leg, NearestExpiry, NearestMonthly, Premium, RollDates, Strategy,
                                  TenorRule)
 
 TS = {  # ts_engine structures (2026-12-10 structures study)
@@ -89,7 +89,7 @@ def test_golden_D3_term(golden, daily_store, legacy_market, rolls, sg_signals_at
     sg_signals = sg_signals_at_snapshot
     def tenor(row):
         t = row["term"] if row is not None else 0.9
-        return FromSchedule() if t < 0.90 else NearestMonthly(35)
+        return FromSchedule() if t < 0.90 else NearestExpiry(35)  # the study took the nearest listed expiry
     rules = SG_RULES + (VolTrigger("term", above=1.05, min_gain_mult=2.0),
                         KeepIf(lambda row: row is not None and row["term"] > 1.0, min_dte=40))
     s = Strategy("SPY", rolls, TS["P10"], TenorRule(tenor), Budget(lambda ts, row, n: 0.001 * n), rules=rules,

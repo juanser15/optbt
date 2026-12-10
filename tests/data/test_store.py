@@ -58,3 +58,15 @@ def test_series_cache_is_keyed_by_cleaning_code(store):
     from optbt.data.clean import CLEAN_VERSION
     assert len(CLEAN_VERSION) == 12
     assert store.cache_root.name == f"{store.data_version}-{CLEAN_VERSION}"
+
+
+def test_nearest_monthly_is_monthly_and_nearest_expiry_is_any_listed(store, spyth_root):
+    from optbt.data.store import is_monthly
+    assert is_monthly("2019-07-19") and is_monthly("2013-10-19") and not is_monthly("2019-06-28")
+    R = pd.read_csv(spyth_root / "rolls.csv")
+    for td in R.td:
+        ts = pd.Timestamp(f"{td} 15:30")
+        m, e = store.nearest_monthly(ts, 35), store.nearest_expiry(ts, 35)
+        assert is_monthly(m) and e <= m
+    ts = pd.Timestamp("2023-08-09 15:30")  # a quarter-end (2023-09-29) is the nearest listed expiry >= 50 DTE
+    assert store.nearest_expiry(ts, 50) == "2023-09-29" and store.nearest_monthly(ts, 50) == "2023-10-20"

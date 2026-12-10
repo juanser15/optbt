@@ -18,7 +18,7 @@ from optbt.engine.result import DAILY_COLS, EVENT_COLS, LEDGER_COLS, RunResult
 from optbt.engine.state import Book, LegPos
 from optbt.engine.triggers import evaluate_triggers, restrike
 from optbt.spec.rules import KeepIf, TRIGGERS
-from optbt.spec.strategy import (Budget, Contracts, FromSchedule, Premium, Vega, Monthly, NearestMonthly, RollDates, Strategy, TargetDTE,
+from optbt.spec.strategy import (Budget, Contracts, FromSchedule, Premium, Vega, Monthly, NearestExpiry, NearestMonthly, RollDates, Strategy, TargetDTE,
                                  TenorRule)
 
 
@@ -121,6 +121,8 @@ class _Run:
             return sched_exp
         if isinstance(tenor, NearestMonthly):
             return self.store.nearest_monthly(ts, tenor.min_dte)
+        if isinstance(tenor, NearestExpiry):
+            return self.store.nearest_expiry(ts, tenor.min_dte)
         if isinstance(tenor, TargetDTE):
             return self.store.target_dte(ts, tenor.dte, self.store.expiries(ts))
         if isinstance(tenor, str):

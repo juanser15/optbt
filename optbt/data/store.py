@@ -14,6 +14,14 @@ from optbt.data.manifest import data_version, read_manifests
 PICK_MAX_REL_SPREAD, PICK_MAX_ABS_SPREAD = 0.9, 0.20
 
 
+def is_monthly(expiry: str) -> bool:
+    """Standard monthly expiry: the third Friday of the month, or the Saturday after it (pre-2015 convention)."""
+    d = pd.Timestamp(expiry)
+    first = d.replace(day=1)
+    third_fri = first + pd.Timedelta((4 - first.weekday()) % 7 + 14, "D")
+    return d == third_fri or d == third_fri + pd.Timedelta(1, "D")
+
+
 @dataclass
 class ContractSeries:
     """Cleaned series of one contract on the clock calendar; idx are contiguous calendar positions."""
@@ -118,10 +126,16 @@ class ChainStore:
     def expiries(self, ts) -> list[str]:
         return list(self._day_exps.get(self.ts_index(ts), []))
 
-    def nearest_monthly(self, ts, min_dte: int) -> str | None:
-        """nearest listed expiry with >= min_dte calendar days (the store lists monthly and roll expiries)"""
+    def nearest_expiry(self, ts, min_dte: int) -> str | None:
+        """nearest listed expiry with >= min_dte calendar days (whatever the store lists: weeklies, quarter-ends...)"""
         d = pd.Timestamp(ts).normalize()
         ok = [e for e in self.expiries(ts) if (pd.Timestamp(e) - d).days >= min_dte]
+        return ok[0] if ok else None
+
+    def nearest_monthly(self, ts, min_dte: int) -> str | None:
+        """nearest standard monthly expiry (third Friday / following Saturday) with >= min_dte calendar days"""
+        d = pd.Timestamp(ts).normalize()
+        ok = [e for e in self.expiries(ts) if is_monthly(e) and (pd.Timestamp(e) - d).days >= min_dte]
         return ok[0] if ok else None
 
     def target_dte(self, ts, dte: int, candidates: list[str]) -> str | None:
