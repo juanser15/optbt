@@ -346,7 +346,13 @@ class _Run:
 
 
 def run(strategy: Strategy, store: ChainStore, market: MarketData, start: str | None = None,
-        end: str | None = None, close_at_end: bool = True) -> RunResult:
+        end: str | None = None, close_at_end: bool = True, engine: str = "auto") -> RunResult:
     """Run a strategy on the store's clock. See RunResult for units.
-    close_at_end=False leaves the last book marked at mid without an exit trade (the signals study's convention)."""
-    return _Run(strategy, store, market, start, end, close_at_end).go()
+    close_at_end=False leaves the last book marked at mid without an exit trade (the signals study's convention).
+    engine: "auto" (fast path for static strategies), "loop" or "fast"."""
+    if engine == "fast" or (engine == "auto" and strategy.is_static()):
+        from optbt.engine.fastpath import run_static
+        return run_static(strategy, store, market, start, end, close_at_end)
+    res = _Run(strategy, store, market, start, end, close_at_end).go()
+    res.meta["engine"] = "loop"
+    return res
