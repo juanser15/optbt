@@ -124,3 +124,15 @@ def test_premium_sizing_on_a_credit_book(daily_store, legacy_market):
 def test_premium_sizing_refuses_zero_premium_book(daily_store, legacy_market, rolls):
     with pytest.raises(ValueError, match="premium"):
         run(Strategy("SPY", rolls, TS["ZCV1"], FromSchedule(), Premium(0.001)), daily_store, legacy_market)
+
+
+def test_restrike_keeps_zero_premium_with_sizing(daily_store, legacy_market, rolls):
+    s = Strategy("SPY", rolls, TS["ZCV1"], FromSchedule(), Contracts(2), rules=TS_RULES["delta"])
+    res = run(s, daily_store, legacy_market)
+    t = res.events[res.events.kind == "trigger"].ts.iloc[0]
+    new = res.ledger[(res.ledger.ts == t) & (res.ledger.reason == "restrike_open")]
+    i = daily_store.ts_index(t)
+    net = sum(r.qty * daily_store.series(r.expiry, r.type, r.strike).mid[daily_store.series(r.expiry, r.type, r.strike).at(i)]
+              for r in new.itertuples())
+    assert abs(net) < 1e-9
+    assert sorted(new.qty[new.qty < 0]) == [-2.0, -2.0]

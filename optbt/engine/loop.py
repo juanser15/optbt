@@ -117,7 +117,10 @@ class _Run:
                 return None
             picked.append((j, lg, k, cs))
         mids = [float(cs.mid[cs.at(i)]) for _, _, _, cs in picked]
-        num = sum(abs(float(lg.qty)) * m for (_, lg, _, _), m in zip(picked, mids) if not isinstance(lg.qty, str))
+        # zero-premium ratio: premium of the numeric legs (kept quantities on a re-strike) / premium of the ratio legs
+        qn = [abs(qty_override[n_]) if (qty_override is not None and qty_override[n_] is not None)
+              else (0.0 if isinstance(lg.qty, str) else abs(float(lg.qty))) for n_, (_, lg, _, _) in enumerate(picked)]
+        num = sum(q_ * m for q_, (_, lg, _, _), m in zip(qn, picked, mids) if not isinstance(lg.qty, str))
         den = sum(m for (_, lg, _, _), m in zip(picked, mids) if isinstance(lg.qty, str))
         out = []
         for n_, ((j, lg, k, cs), m) in enumerate(zip(picked, mids)):
