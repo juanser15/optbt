@@ -1,0 +1,175 @@
+"""Declarative strategy spec (frozen dataclasses). Units: deltas as vendor deltas (puts negative), qty in contracts
+(100 shares each, long positive), money in $, DTE in calendar days."""
+from __future__ import annotations
+
+import hashlib
+import inspect
+import json
+from dataclasses import dataclass, field, fields, is_dataclass
+from typing import Callable, Literal, Union
+
+import pandas as pd
+
+from optbt.spec.rules import KeepIf, MinResetGap, NoResetBelowDTE
+
+
+# ---- schedules ------------------------------------------------------------------------------------------------
+@dataclass(frozen=True)
+class Monthly:
+    """Roll on the first trading snapshot of each month at `time` (last regular snapshot on half days)."""
+    day: Literal["first_trading"] = "first_trading"
+    time: str = "15:30"
+
+
+@dataclass(frozen=True)
+class RollDates:
+    """Explicit roll dates (YYYY-MM-DD), optionally with the expiry to trade on each (for FromSchedule)."""
+    dates: tuple[str, ...]
+    expiries: tuple[str, ...] | None = None
+
+    def __post_init__(self):
+        object.__setattr__(self, "dates", tuple(str(d) for d in self.dates))
+        if self.expiries is not None:
+            object.__setattr__(self, "expiries", tuple(str(e) for e in self.expiries))
+            if len(self.expiries) != len(self.dates):
+                raise ValueError(f"RollDates: {len(self.dates)} dates but {len(self.expiries)} expiries")
+
+    @classmethod
+    def from_csv(cls, path: str, date_col: str = "td", expiry_col: str | None = "exp") -> "RollDates":
+        r = pd.read_csv(path)
+        return cls(tuple(r[date_col].astype(str)), tuple(r[expiry_col].astype(str)) if expiry_col else None)
+
+
+# ---- legs and tenor --------------------------------------------------------------------------------------------
+@dataclass(frozen=True)
+class Leg:
+    """One option leg, selected by exactly one of delta / moneyness (K/S) / strike.
+    qty: contracts (signed), or "zero_premium" = (premium of the 35-delta shorts) / (premium of the 10-delta longs)."""
+    type: str
+    delta: float | None = None
+    moneyness: float | None = None
+    strike: float | None = None
+    qty: Union[float, str] = 1
+
+    def __post_init__(self):
+        if self.type not in ("C", "P"):
+            raise ValueError(f"Leg.type must be 'C' or 'P', got {self.type!r}")
+        n = sum(x is not None for x in (self.delta, self.moneyness, self.strike))
+        if n != 1:
+            raise ValueError(f"Leg needs exactly one of delta/moneyness/strike, got {n}")
+        if isinstance(self.qty, str) and self.qty != "zero_premium":
+            raise ValueError(f"Leg.qty must be a number or 'zero_premium', got {self.qty!r}")
+
+
+@dataclass(frozen=True)
+class TargetDTE:
+    dte: int
+
+
+@dataclass(frozen=True)
+class NearestMonthly:
+    min_dte: int = 35
+
+
+@dataclass(frozen=True)
+class FromSchedule:
+    """Use the expiry listed by the RollDates schedule."""
+
+
+@dataclass(frozen=True)
+class TenorRule:
+    """fn(signal_row) -> TargetDTE | NearestMonthly | FromSchedule, evaluated at each roll."""
+    fn: Callable
+
+
+# ---- sizing -----------------------------------------------------------------------------------------------------
+@dataclass(frozen=True)
+class Contracts:
+    n: float = 1.0
+
+
+@dataclass(frozen=True)
+class Premium:
+    """Scale quantities so the entry premium is frac x notional (notional = 100 x spot)."""
+    frac: float
+
+
+@dataclass(frozen=True)
+class Vega:
+    """Scale quantities so the entry book vega ($ per vol point, vendor vega x 100 x qty) is frac x notional."""
+    frac: float
+
+
+@dataclass(frozen=True)
+class Budget:
+    """fn(ts, signal_row, notional) -> $ premium to spend at the roll."""
+    fn: Callable
+
+
+# ---- hedge and costs --------------------------------------------------------------------------------------------
+@dataclass(frozen=True)
+class Hedge:
+    mode: Literal["none", "daily", "intraday"] = "none"
+    delta: Literal["chain", "bs", "minvar"] = "chain"
+
+
+@dataclass(frozen=True)
+class Costs:
+    """Options fill at mid -/+ spread_frac x spread, plus per_contract $; stock pays half the spot spread (if
+    stock_half_spread) plus stock_per_share $."""
+    spread_frac: float = 0.25
+    per_contract: float = 0.65
+    stock_per_share: float = 0.0035
+    stock_half_spread: bool = True
+
+
+# ---- strategy ---------------------------------------------------------------------------------------------------
+def _canon(x):
+    if is_dataclass(x) and not isinstance(x, type):
+        return {"__type__": type(x).__name__, **{f.name: _canon(getattr(x, f.name)) for f in fields(x)}}
+    if isinstance(x, pd.DataFrame):
+        return {"__frame__": hashlib.sha256(pd.util.hash_pandas_object(x, index=True).values.tobytes()
+                                            + ",".join(map(str, x.columns)).encode()).hexdigest()}
+    if callable(x):
+        try:
+            src = inspect.getsource(x)
+        except (OSError, TypeError):
+            src = repr(x)
+        return {"__fn__": getattr(x, "__qualname__", repr(x)), "src": hashlib.sha256(src.encode()).hexdigest()}
+    if isinstance(x, dict):
+        return {str(k): _canon(v) for k, v in sorted(x.items())}
+    if isinstance(x, (list, tuple)):
+        return [_canon(v) for v in x]
+    return x
+
+
+@dataclass(frozen=True)
+class Strategy:
+    underlying: str
+    schedule: Monthly | RollDates
+    legs: tuple[Leg, ...]
+    tenor: TargetDTE | NearestMonthly | FromSchedule | TenorRule
+    sizing: Contracts | Premium | Vega | Budget = Contracts()
+    rules: tuple = ()
+    hedge: Hedge = Hedge()
+    costs: Costs = Costs()
+    signals: pd.DataFrame | dict = field(default_factory=dict)
+    hooks: dict = field(default_factory=dict)
+
+    def __post_init__(self):
+        object.__setattr__(self, "legs", tuple(self.legs))
+        object.__setattr__(self, "rules", tuple(self.rules))
+        if isinstance(self.tenor, FromSchedule) and not (isinstance(self.schedule, RollDates) and self.schedule.expiries):
+            raise ValueError("FromSchedule tenor needs a RollDates schedule with expiries")
+
+    def config_hash(self) -> str:
+        blob = json.dumps(_canon(self), sort_keys=True, default=str)
+        return hashlib.sha256(blob.encode()).hexdigest()[:12]
+
+    def is_static(self) -> bool:
+        """No path-dependent rules or hooks, fixed contract sizing, numeric quantities, no signal-driven tenor."""
+        passive = (MinResetGap, NoResetBelowDTE)
+        return (all(isinstance(r, passive) for r in self.rules) and not self.hooks
+                and isinstance(self.sizing, Contracts) and not isinstance(self.tenor, TenorRule)
+                and all(not isinstance(l.qty, str) for l in self.legs)
+                and not any(isinstance(r, KeepIf) for r in self.rules))
