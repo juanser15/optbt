@@ -225,10 +225,14 @@ class _Run:
             for p in book.legs:
                 base += p.qty * p.mark(i) * 100.0
             target = sz.frac * book.notional if isinstance(sz, Premium) else sz.fn(self.cal[i], row, book.notional)
-        if base > 0 and np.isfinite(target):
-            f = target / base
-            for p in book.legs:
-                p.qty *= f
+        # scale by |base|: a credit book is sized on the premium it receives, a debit book on what it pays
+        if not np.isfinite(target) or not np.isfinite(base) or abs(base) < 1e-9 * max(book.notional, 1.0):
+            what = "vega" if isinstance(sz, Vega) else "premium"
+            raise ValueError(f"{type(sz).__name__} sizing at {self.cal[i]}: book {what} {base!r} is ~0 or target "
+                             f"{target!r} is not finite; size this structure with Contracts")
+        f = target / abs(base)
+        for p in book.legs:
+            p.qty *= f
 
     # ---- main loop --------------------------------------------------------------------------------------------
     def go(self) -> RunResult:

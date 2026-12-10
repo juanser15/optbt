@@ -108,3 +108,19 @@ def test_restrike_skipped_near_expiry(daily_store, legacy_market):
     assert all((pd.Timestamp("2020-03-20") - t.normalize()).days < 10 for t in sk.ts)
     trig = res.events[res.events.kind == "trigger"]
     assert all((pd.Timestamp("2020-03-20") - t.normalize()).days >= 10 for t in trig.ts)
+
+
+def test_premium_sizing_on_a_credit_book(daily_store, legacy_market):
+    sched = RollDates(("2015-03-02", "2015-04-01"), ("2015-06-19", "2015-07-17"))
+    short = (Leg("P", delta=-0.10, qty=-1), Leg("C", delta=0.10, qty=-1))
+    res = run(Strategy("SPY", sched, short, FromSchedule(), Premium(0.002)), daily_store, legacy_market)
+    op = res.ledger[(res.ledger.reason == "open") & (res.ledger.ts == pd.Timestamp("2015-03-02 15:30"))]
+    prem = sum(r.qty * daily_store.series(r.expiry, r.type, r.strike).mid[
+        daily_store.series(r.expiry, r.type, r.strike).at(daily_store.ts_index(r.ts))] * 100 for r in op.itertuples())
+    assert (op.qty < 0).all()
+    assert prem == pytest.approx(-0.002 * 100 * legacy_market.spot("2015-03-02 15:30"), rel=1e-12)
+
+
+def test_premium_sizing_refuses_zero_premium_book(daily_store, legacy_market, rolls):
+    with pytest.raises(ValueError, match="premium"):
+        run(Strategy("SPY", rolls, TS["ZCV1"], FromSchedule(), Premium(0.001)), daily_store, legacy_market)
