@@ -10,6 +10,12 @@ SP = "/home/claude/spyth"
 OUT = sys.argv[1] if len(sys.argv) > 1 else "store"
 WHICH = sys.argv[2] if len(sys.argv) > 2 else "daily,all"
 
+if "market" in WHICH or "daily" in WHICH:
+    import shutil
+    from pathlib import Path
+    Path(OUT, "market").mkdir(parents=True, exist_ok=True)
+    for f in ("irx.parquet", "spy_div.parquet", "spy_close.parquet"):
+        shutil.copy(f"{SP}/{f}", Path(OUT, "market", f))
 if "daily" in WHICH:
     t = time.time()
     m = ingest_cboe(sorted(glob.glob(f"{SP}/wide/*.parquet")), OUT, clock="daily")

@@ -1,0 +1,135 @@
+"""Market inputs: spot (from the chain, parity-filled and flagged where missing), T-bill rate, dividends."""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Literal
+
+import duckdb
+import numpy as np
+import pandas as pd
+
+from optbt.data.manifest import data_version, read_manifests
+
+SPOT_SPREAD_FALLBACK = 0.01  # $ when the chain carries no underlying quote
+
+
+def _con() -> duckdb.DuckDBPyConnection:
+    c = duckdb.connect()
+    c.execute("SET enable_progress_bar=false")
+    return c
+
+
+class MarketData:
+    """Per-snapshot spot and daily rates/dividends for one underlying and one clock.
+
+    spot: median of (spot_bid+spot_ask)/2 over chain rows with spot_bid > 0 at ts (source "chain").
+    Where the chain has no underlying quote: put-call parity forward from the 3 strikes with smallest |C-P| on the
+    nearest expiry with >= parity_min_dte calendar days, F = K + (C-P)e^{rT}, spot = F e^{-(r-q)T}, minus the mean
+    parity-minus-chain gap on chain snapshots within overlap_days of the gap (source "parity", counted in qa).
+    spot_override: externally supplied spot per ts (source = override_source), wins over both.
+    rate: 3M T-bill (irx/100, as of the day, continuous use). qyield: trailing 365-day dividends / close.
+    """
+
+    def __init__(self, root: str, clock: Literal["daily", "all"] = "daily", underlying: str = "SPY",
+                 spot_override: pd.Series | None = None, override_source: str = "external",
+                 parity_min_dte: int = 7, overlap_days: int = 21):
+        self.root, self.clock, self.underlying = Path(root), clock, underlying
+        self.part = self.root / f"underlying={underlying}" / f"clock={clock}"
+        self.data_version = data_version(read_manifests(self.part))
+        mk = self.root / "market"
+        self._irx = pd.read_parquet(mk / "irx.parquet")["irx"].astype(float) / 100.0
+        self._irx.index = pd.to_datetime(self._irx.index)
+        self.dividends = pd.read_parquet(mk / "spy_div.parquet")["div"].astype(float).sort_index()
+        self.dividends.index = pd.to_datetime(self.dividends.index)
+        self._close = pd.read_parquet(mk / "spy_close.parquet")["close"].astype(float)
+        self._close.index = pd.to_datetime(self._close.index)
+        agg = self._chain_spot(mk)
+        self._cal = pd.DatetimeIndex(agg.index, name="ts")
+        spot, spread = agg["s"].copy(), agg["sp"].copy()
+        source = pd.Series(np.where(spot.notna(), "chain", ""), index=self._cal, dtype=object)
+        self.parity_bias, self.qa = 0.0, {"parity_spot_ts": 0, "parity_overlap_n": 0, "parity_overlap_mae": np.nan,
+                                         "spot_spread_fallback_ts": int(spread.isna().sum())}
+        miss = spot.isna()
+        if miss.any():
+            gap = self._cal[miss.values]
+            ok = self._cal[~miss.values]
+            dist = np.min(np.abs(ok.values[:, None] - gap.values[None, :]), axis=1) if len(ok) else np.array([])
+            overlap = ok[dist <= np.timedelta64(overlap_days, "D")]
+            par = self._parity(gap.append(overlap), parity_min_dte)
+            if len(overlap):
+                d = (par.reindex(overlap) - spot.reindex(overlap)).dropna()
+                self.parity_bias = float(d.mean()) if len(d) else 0.0
+                self.qa["parity_overlap_n"] = int(len(d))
+                self.qa["parity_overlap_mae"] = float((d - self.parity_bias).abs().mean()) if len(d) else np.nan
+            fill = par.reindex(gap) - self.parity_bias
+            spot[gap] = fill.values
+            source[gap] = np.where(fill.notna().values, "parity", "")
+            self.qa["parity_spot_ts"] = int(fill.notna().sum())
+        if spot_override is not None:
+            ov = spot_override.copy()
+            ov.index = pd.to_datetime(ov.index)
+            ov = ov[ov.index.isin(self._cal)]
+            spot[ov.index] = ov.values
+            source[ov.index] = override_source
+            self.qa["override_spot_ts"] = int(len(ov))
+        self.qa["spot_missing_ts"] = int(spot.isna().sum())
+        self.spot_series = spot.astype(float)
+        self.spot_source_series = source
+        self.spot_spread_series = spread.fillna(SPOT_SPREAD_FALLBACK).astype(float)
+
+    # ---- chain aggregates -------------------------------------------------------------------------------------
+    def _chain_spot(self, mk: Path) -> pd.DataFrame:
+        cache = mk / f"spot_{self.underlying}_{self.clock}_{self.data_version}.parquet"
+        if cache.exists():
+            return pd.read_parquet(cache)
+        df = _con().execute(f"""SELECT ts, median((spot_bid + spot_ask) / 2) FILTER (WHERE spot_bid > 0) AS s,
+                median(spot_ask - spot_bid) FILTER (WHERE spot_bid > 0) AS sp
+                FROM read_parquet('{self.part}/*/part.parquet') GROUP BY ts ORDER BY ts""").df().set_index("ts")
+        df.to_parquet(cache)
+        return df
+
+    def _parity(self, ts_list: pd.DatetimeIndex, min_dte: int) -> pd.Series:
+        c = _con()
+        c.register("want", pd.DataFrame({"ts": ts_list}))
+        rows = c.execute(f"""SELECT r.ts, r.expiry, r.type, r.strike, (r.bid + r.ask) / 2 AS mid
+                FROM read_parquet('{self.part}/*/part.parquet') r JOIN want w ON r.ts = w.ts
+                WHERE r.bid > 0 AND r.ask > 0""").df()
+        out = {}
+        for ts, g in rows.groupby("ts"):
+            day = ts.normalize()
+            exps = sorted(e for e in g.expiry.unique() if (pd.Timestamp(e) - day).days >= min_dte)
+            if not exps:
+                continue
+            e = exps[0]
+            p = g[g.expiry == e].pivot_table(index="strike", columns="type", values="mid").dropna()
+            if not {"C", "P"} <= set(p.columns) or p.empty:
+                continue
+            a = p.assign(d=(p.C - p.P).abs()).nsmallest(3, "d")
+            T = (pd.Timestamp(e) + pd.Timedelta(16, "h") - ts).total_seconds() / (365 * 86400)
+            r, q = self.rate(day), self.qyield(day)
+            fwd = float(np.mean(a.index.values + (a.C - a.P).values * np.exp(r * T)))
+            out[ts] = fwd * np.exp(-(r - q) * T)
+        return pd.Series(out, dtype=float)
+
+    # ---- accessors ----------------------------------------------------------------------------------------------
+    def calendar(self, clock: str | None = None) -> pd.DatetimeIndex:
+        if clock not in (None, self.clock):
+            raise ValueError(f"MarketData built for clock={self.clock!r}, asked for {clock!r}")
+        return self._cal
+
+    def spot(self, ts) -> float:
+        return float(self.spot_series.loc[pd.Timestamp(ts)])
+
+    def spot_source(self, ts) -> str:
+        return str(self.spot_source_series.loc[pd.Timestamp(ts)])
+
+    def spot_spread(self, ts) -> float:
+        return float(self.spot_spread_series.loc[pd.Timestamp(ts)])
+
+    def rate(self, day) -> float:
+        return float(self._irx.asof(pd.Timestamp(day).normalize()))
+
+    def qyield(self, day) -> float:
+        d = pd.Timestamp(day).normalize()
+        dv = self.dividends[(self.dividends.index > d - pd.Timedelta(365, "D")) & (self.dividends.index <= d)].sum()
+        return float(dv / self._close.asof(d))
