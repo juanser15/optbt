@@ -147,6 +147,15 @@ class ChainStore:
         dist = np.where(ok, np.abs(self._strike[s:e] / spot - k_over_s), np.inf)
         return float(self._strike[s + int(np.argmin(dist))])
 
+    def quotes(self, ts, expiry: str, type: str) -> pd.DataFrame | None:
+        """raw quotes of one (snapshot, expiry, type), indexed by strike"""
+        sl = self._slice(ts, expiry, type)
+        if sl is None:
+            return None
+        s, e = sl
+        return pd.DataFrame({"bid": self._bid[s:e], "ask": self._ask[s:e], "delta": self._delta[s:e]},
+                            index=pd.Index(self._strike[s:e], name="strike"))
+
     # ---- series -----------------------------------------------------------------------------------------------
     def series(self, expiry: str, type: str, strike: float) -> ContractSeries | None:
         key = (expiry, type, float(strike))

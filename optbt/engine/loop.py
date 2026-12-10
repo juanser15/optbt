@@ -3,6 +3,7 @@ only data at positions <= i (marks, vendor greeks, spot, signals as of i)."""
 from __future__ import annotations
 
 import subprocess
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -21,6 +22,7 @@ from optbt.spec.strategy import (Budget, Contracts, FromSchedule, Premium, Vega,
                                  TenorRule)
 
 
+@lru_cache(maxsize=1)
 def code_version() -> str:
     try:
         return subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=Path(__file__).resolve().parent,
@@ -54,6 +56,7 @@ class _Run:
         self.qa = dict(stale_marks=0, stub_marks=0, parity_spot_days=0, skipped_rolls=0, expiry_settles=0,
                        early_exercise_flags=0, parity_resid_median=np.nan)
         self.cal_days = self.cal.normalize()
+        self.day_n = self.cal_days.values.astype("datetime64[D]").astype(np.int64)  # calendar day numbers
         div = market.dividends
         # first calendar position on or after each ex-date
         self.div_at = {int(k): float(a) for k, a in zip(np.searchsorted(self.cal_days.values, div.index.values), div.values)
@@ -126,7 +129,9 @@ class _Run:
         k_exp = int(np.searchsorted(self.cal_days.values, np.datetime64(exp_day), "right")) - 1
         if exp_day > self.cal_days[-1]:
             k_exp = len(self.cal)  # expires after the data ends: never settled in-sample
-        return Book(out, expiry, i, k_exp, notional=100.0 * self.spot[i])
+        b = Book(out, expiry, i, k_exp, notional=100.0 * self.spot[i])
+        b.exp_n = int(np.datetime64(expiry, "D").astype(np.int64))
+        return b
 
     def trade(self, book: Book, i: int, sign: int, reason: str) -> float:
         """sign +1 opens the book, -1 closes it; returns $ cost"""
@@ -173,7 +178,7 @@ class _Run:
                 if p.type == "C" and p.qty < 0 and S > p.strike:
                     self.event(i, "early_exercise_risk", f"short ITM call {p.strike:g} {p.expiry} over ex-div")
                     self.qa["early_exercise_flags"] += 1
-        dte = (pd.Timestamp(book.expiry) - self.cal_days[i]).days
+        dte = book.exp_n - self.day_n[i]
         if dte <= 7:
             for p in book.legs:
                 if p.type == "P" and p.qty < 0 and p.strike > 1.05 * S:
@@ -236,7 +241,7 @@ class _Run:
             row = self.row(i0)
             book = self.book
             keep = (keepif is not None and book is not None and not book.settled and keepif.fn(row)
-                    and (pd.Timestamp(book.expiry) - self.cal_days[i0]).days >= keepif.min_dte)
+                    and book.exp_n - self.day_n[i0] >= keepif.min_dte)
             if keep:
                 book.notional = 100.0 * self.spot[i0]
                 self.event(i0, "keep", book.expiry)
@@ -281,7 +286,7 @@ class _Run:
                             self.book = book = new
                             v = book.value(i)
                             book.entry_val = v
-                            self.last_reset = self.cal_days[i]
+                            self.last_reset = int(self.day_n[i])
                             self.event(i, "trigger", fired)
                 self.flags(book, i)
                 self.book_delta[i] = self.delta_shares(book, i)
@@ -328,6 +333,13 @@ class _Run:
         daily["notional"] = daily.notional.ffill()
         daily["pnl"] = daily.opt_pnl - daily.opt_cost + daily.stk_pnl - daily.stk_cost
         daily["ret"] = daily.pnl / daily.notional
+        from optbt.engine.checks import parity_residuals
+        rolls_ts = [t for t, k, _ in self.events if k == "roll"]
+        if rolls_ts:
+            pick = sorted({rolls_ts[int(round(x))] for x in np.linspace(0, len(rolls_ts) - 1, min(20, len(rolls_ts)))})
+            pr = parity_residuals(self.store, self.mkt, pick)
+            self.qa["parity_resid_median"] = float(pr.median()) if len(pr) else np.nan
+            self.qa["parity_resid_n"] = int(len(pr))
         src = self.mkt.spot_source_series.reindex(daily.index)
         self.qa["parity_spot_days"] = int(src.isin(["parity", "parity_legacy"]).sum())
         meta = dict(data_version=self.store.data_version, config_hash=self.s.config_hash(), code_version=code_version(),
@@ -335,11 +347,12 @@ class _Run:
                     end=str(self.cal[self.i_end]))
         extra = {"book_delta_shares": pd.Series(self.book_delta[sl], index=daily.index),
                  "hedge_shares": pd.Series(getattr(self, "hedge_shares", np.zeros(len(self.cal)))[sl], index=daily.index)}
-        return RunResult(extra=extra, daily=daily[list(DAILY_COLS)], ledger=pd.DataFrame(self.ledger, columns=list(LEDGER_COLS)),
+        ledger = self.ledger if isinstance(self.ledger, pd.DataFrame) else pd.DataFrame(self.ledger, columns=list(LEDGER_COLS))
+        return RunResult(extra=extra, daily=daily[list(DAILY_COLS)], ledger=ledger,
                          events=pd.DataFrame(self.events, columns=list(EVENT_COLS)), qa=self.qa, meta=meta)
 
     def rolls_first(self) -> int:
-        led = [t for t, *_ in self.ledger]
+        led = list(self.ledger.ts) if isinstance(self.ledger, pd.DataFrame) else [t for t, *_ in self.ledger]
         ev = [t for t, k, _ in self.events if k in ("roll", "skip_roll") and pd.notna(t)]
         first = min(led + ev) if (led or ev) else self.cal[self.i_start]
         return int(np.searchsorted(self.cal.values, np.datetime64(first)))

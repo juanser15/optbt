@@ -24,8 +24,9 @@ class MarketData:
 
     spot: median of (spot_bid+spot_ask)/2 over chain rows with spot_bid > 0 at ts (source "chain").
     Where the chain has no underlying quote: put-call parity forward from the 3 strikes with smallest |C-P| on the
-    nearest expiry with >= parity_min_dte calendar days, F = K + (C-P)e^{rT}, spot = F e^{-(r-q)T}, minus the mean
-    parity-minus-chain gap on chain snapshots within overlap_days of the gap (source "parity", counted in qa).
+    nearest expiry with >= parity_min_dte calendar days, F = K + (C-P)e^{rT}, spot = F e^{-rT} + PV(dividends with
+    ex-date before expiry, from the dividend calendar), minus the mean parity-minus-chain gap on chain snapshots within
+    overlap_days before the gap (after it only if none exist before; source "parity", counted in qa).
     spot_override: externally supplied spot per ts (source = override_source), wins over both.
     rate: 3M T-bill (irx/100, as of the day, continuous use). qyield: trailing 365-day dividends / close.
     """
@@ -56,8 +57,18 @@ class MarketData:
         if miss.any():
             gap = self._cal[miss.values]
             ok = self._cal[~miss.values]
-            dist = np.min(np.abs(ok.values[:, None] - gap.values[None, :]), axis=1) if len(ok) else np.array([])
-            overlap = ok[dist <= np.timedelta64(overlap_days, "D")]
+            # bias window: chain snapshots within overlap_days BEFORE each gap run (causal); after only if none before
+            starts = gap[np.r_[True, ~np.isin(self._cal.get_indexer(gap[:-1]) + 1, self._cal.get_indexer(gap[1:]))]] \
+                if len(gap) > 1 else gap
+            win = np.timedelta64(overlap_days, "D")
+            before = ok[np.any([(ok < g) & (ok >= g - win) for g in starts], axis=0)] if len(ok) else ok
+            side = "before"
+            if len(before) == 0:
+                dist = np.min(np.abs(ok.values[:, None] - gap.values[None, :]), axis=1) if len(ok) else np.array([])
+                before, side = ok[dist <= win], "after"
+            overlap = before
+            self.qa["parity_overlap_side"] = side
+            self.qa["parity_overlap_last_ts"] = overlap.max() if len(overlap) else pd.NaT
             par = self._parity(gap.append(overlap), parity_min_dte)
             if len(overlap):
                 d = (par.reindex(overlap) - spot.reindex(overlap)).dropna()
@@ -109,9 +120,12 @@ class MarketData:
                 continue
             a = p.assign(d=(p.C - p.P).abs()).nsmallest(3, "d")
             T = (pd.Timestamp(e) + pd.Timedelta(16, "h") - ts).total_seconds() / (365 * 86400)
-            r, q = self.rate(day), self.qyield(day)
+            r = self.rate(day)
             fwd = float(np.mean(a.index.values + (a.C - a.P).values * np.exp(r * T)))
-            out[ts] = fwd * np.exp(-(r - q) * T)
+            # spot = PV(forward) + PV(dividends going ex before expiry), from the dividend calendar
+            dv = self.dividends[(self.dividends.index > day) & (self.dividends.index <= pd.Timestamp(e))]
+            tau = (dv.index - day).days.values / 365.0
+            out[ts] = fwd * np.exp(-r * T) + float(np.sum(dv.values * np.exp(-r * tau)))
         return pd.Series(out, dtype=float)
 
     # ---- accessors ----------------------------------------------------------------------------------------------

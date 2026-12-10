@@ -6,6 +6,7 @@ import hashlib
 import inspect
 import json
 from dataclasses import dataclass, field, fields, is_dataclass
+from functools import cached_property
 from typing import Callable, Literal, Union
 
 import pandas as pd
@@ -163,8 +164,19 @@ class Strategy:
             raise ValueError("FromSchedule tenor needs a RollDates schedule with expiries")
 
     def config_hash(self) -> str:
+        return self._config_hash
+
+    @cached_property
+    def _config_hash(self) -> str:
         blob = json.dumps(_canon(self), sort_keys=True, default=str)
         return hashlib.sha256(blob.encode()).hexdigest()[:12]
+
+    @cached_property
+    def selector_key(self) -> str:
+        """canonical JSON of everything that decides which contracts are held when (quantities excluded)"""
+        legs = [(l.type, l.delta, l.moneyness, l.strike) for l in self.legs]
+        return json.dumps(_canon(dict(legs=legs, schedule=self.schedule, tenor=self.tenor, costs=self.costs)),
+                          sort_keys=True, default=str)
 
     def is_static(self) -> bool:
         """No path-dependent rules or hooks, fixed contract sizing, numeric quantities, no signal-driven tenor."""

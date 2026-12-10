@@ -10,16 +10,12 @@ from optbt.spec.rules import DeltaTrigger, GainTrigger, MinResetGap, NoResetBelo
 DEFAULT_MIN_RESTRIKE_DTE = 10
 
 
-def _dte(book: Book, day: pd.Timestamp) -> int:
-    return (pd.Timestamp(book.expiry) - day).days
-
-
 def gates_open(state, book: Book, i: int, rules) -> bool:
-    day = state.cal_days[i]
+    day = int(state.day_n[i])
     for r in rules:
-        if isinstance(r, NoResetBelowDTE) and _dte(book, day) < r.days:
+        if isinstance(r, NoResetBelowDTE) and book.exp_n - day < r.days:
             return False
-        if isinstance(r, MinResetGap) and state.last_reset is not None and (day - state.last_reset).days < r.days:
+        if isinstance(r, MinResetGap) and state.last_reset is not None and day - state.last_reset < r.days:
             return False
     return True
 
@@ -55,7 +51,7 @@ def restrike(state, ts_i: int, book: Book | None = None) -> Book | None:
     when the expiry is too close or a leg has no two-sided quote."""
     book = state.book if book is None else book
     min_dte = next((r.days for r in state.s.rules if isinstance(r, NoResetBelowDTE)), DEFAULT_MIN_RESTRIKE_DTE)
-    if _dte(book, state.cal_days[ts_i]) < min_dte:
+    if book.exp_n - int(state.day_n[ts_i]) < min_dte:
         state.event(ts_i, "restrike_skipped", f"{book.expiry}: DTE < {min_dte}")
         return None
     keep = {p.spec_i: p.qty for p in book.legs}

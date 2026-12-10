@@ -36,6 +36,7 @@ class Book:
     notional: float
     entry_val: float = 0.0
     settled: bool = False
+    exp_n: int = 0                # expiry as a day number (datetime64[D])
     meta: dict = field(default_factory=dict)
 
     def value(self, i: int) -> float:

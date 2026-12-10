@@ -20,8 +20,8 @@ def test_parity_fill_2023(md):
 
 def test_parity_accuracy_on_overlap(md):
     # after the bias correction, parity spot tracks the reported spot on the overlap window
-    assert md.qa["parity_overlap_n"] >= 10
-    assert md.qa["parity_overlap_mae"] < 0.5  # ~0.35 observed: snapshot timing noise between option and stock quotes
+    assert md.qa["parity_overlap_n"] >= 10  # 13 daily snapshots in the 21 days before 2023-01-03
+    assert md.qa["parity_overlap_mae"] < 0.15  # 0.069 observed with discrete dividends (0.35-0.62 with a yield)
 
 
 def test_chain_spot_matches_reported(md, spyth_root):
@@ -53,3 +53,9 @@ def test_spot_spread_never_negative(md):
     assert (md.spot_spread_series > 0).all()
     assert md.qa["spot_spread_crossed_ts"] >= 2
     assert md.spot_spread("2012-11-23 13:15") == 0.01
+
+
+def test_parity_bias_uses_only_earlier_snapshots(md):
+    # the bias must not peek at data after the gap it fills
+    assert md.qa["parity_overlap_side"] == "before"
+    assert md.qa["parity_overlap_last_ts"] < pd.Timestamp("2023-01-03")

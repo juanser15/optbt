@@ -2,7 +2,6 @@
 Same semantics as the loop (rolls, skips, expiry settlement, costs, hedge); the loop stays the reference."""
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -12,7 +11,7 @@ from optbt.data.market import MarketData
 from optbt.data.store import ChainStore
 from optbt.engine.loop import _Run
 from optbt.engine.result import LEDGER_COLS
-from optbt.spec.strategy import Contracts, Strategy, _canon
+from optbt.spec.strategy import Strategy
 
 
 @dataclass
@@ -31,11 +30,8 @@ class UnitAgg:
     extra: dict = field(default_factory=dict)
 
 
-def _key(s: Strategy, market: MarketData, start, end, close_at_end) -> str:
-    legs = [(l.type, l.delta, l.moneyness, l.strike) for l in s.legs]
-    return json.dumps(_canon(dict(legs=legs, schedule=s.schedule, tenor=s.tenor, costs=s.costs, start=start, end=end,
-                                  close=close_at_end, market=id(market), dv=market.data_version)),
-                      sort_keys=True, default=str)
+def _key(s: Strategy, market: MarketData, start, end, close_at_end) -> tuple:
+    return (s.selector_key, str(start), str(end), bool(close_at_end), id(market), market.data_version)
 
 
 class _Static(_Run):
@@ -129,10 +125,22 @@ class _Static(_Run):
         self.events = sorted(self.events + fl, key=lambda e: (pd.Timestamp(e[0]) if pd.notna(e[0]) else pd.Timestamp.min))
         self.qa["early_exercise_flags"] = len(fl)
         sf = self.s.costs.spread_frac
-        self.ledger = [(self.cal[i], e, t, k, sg * q[j], mid + np.sign(sg * q[j]) * sf * (spr if np.isfinite(spr) else 0.0)
-                        if reason != "expiry" else mid, spr, abs(q[j]) * uc, reason)
-                       for i, j, e, t, k, sg, mid, spr, uc, reason in U.trades]
-        self.ledger.sort(key=lambda x: x[0])
+        T = U.extra.get("trades_arr")
+        if T is None:
+            cols = list(zip(*U.trades)) if U.trades else [[] for _ in range(10)]
+            T = U.extra["trades_arr"] = dict(i=np.array(cols[0], np.int64), j=np.array(cols[1], np.int64),
+                                             expiry=np.array(cols[2], object), type=np.array(cols[3], object),
+                                             strike=np.array(cols[4], float), sign=np.array(cols[5], float),
+                                             mid=np.array(cols[6], float), spr=np.array(cols[7], float),
+                                             uc=np.array(cols[8], float), reason=np.array(cols[9], object),
+                                             order=np.argsort(np.array(cols[0], np.int64), kind="stable"))
+        o = T["order"]
+        qty = T["sign"] * q[T["j"]]
+        px = np.where(T["reason"] == "expiry", T["mid"],
+                      T["mid"] + np.sign(qty) * sf * np.where(np.isfinite(T["spr"]), T["spr"], 0.0))
+        self.ledger = pd.DataFrame({"ts": self.cal.values[T["i"][o]], "expiry": T["expiry"][o], "type": T["type"][o],
+                                    "strike": T["strike"][o], "qty": qty[o], "price": px[o], "spr": T["spr"][o],
+                                    "cost": np.abs(q[T["j"]])[o] * T["uc"][o], "reason": T["reason"][o]})
         self.hedge_pass()
         res = self.result()
         res.meta["engine"] = "fast"
