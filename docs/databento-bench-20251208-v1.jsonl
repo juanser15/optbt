@@ -1,0 +1,3 @@
+{"date": "2025-12-08", "clock": "daily", "rows": 10450, "seconds": 3.31, "peak_rss_gb": 1.9, "store_bytes": 679527, "cbbo_bytes": 216045699, "iv_coverage": 0.9307, "parity_median_abs_bps": 4.259385015166206}
+{"date": "2025-12-08", "clock": "all", "rows": 62700, "seconds": 3.98, "peak_rss_gb": 1.91, "store_bytes": 3660589, "cbbo_bytes": 216045699, "iv_coverage": 0.9302, "parity_median_abs_bps": 3.8397023979364064}
+{"date": "2025-12-08", "clock": "1m", "rows": 4075218, "seconds": 55.54, "peak_rss_gb": 3.58, "store_bytes": 192606891, "cbbo_bytes": 216045699, "iv_coverage": 0.9364, "parity_median_abs_bps": 3.7619564901392177}
