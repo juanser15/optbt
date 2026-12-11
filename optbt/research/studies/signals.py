@@ -89,6 +89,21 @@ def preregister_study(registry, store, market, F: pd.DataFrame, rolls, version: 
             for n, (tag, hyp, crit) in HYPOTHESES.items() if tag == "prereg"]
 
 
+def _run_all(S: dict, store, market, **run_kw) -> dict:
+    """name -> (strategy, RunResult, daily overlay return summed per calendar day)."""
+    out = {}
+    for name, s in S.items():
+        res = run(s, store, market, start=START, **run_kw)
+        out[name] = (s, res, res.daily.ret.groupby(res.daily.index.normalize()).sum())
+    return out
+
+
+def daily_returns(store, market, F: pd.DataFrame, rolls, **run_kw) -> pd.DataFrame:
+    """Every study strategy's daily overlay return (P&L / notional), one column each. No registry write."""
+    S = strategies(with_ranks(F), rolls)
+    return pd.DataFrame({n: r for n, (_, _, r) in _run_all(S, store, market, **run_kw).items()})
+
+
 def run_study(store, market, registry, F: pd.DataFrame, rolls, version: str, legacy: dict | None = None,
               seed: int = 0, **run_kw) -> pd.DataFrame:
     """Runs every strategy; preregistered ones need a pending registration (preregister_study) and their pass/fail
@@ -100,9 +115,7 @@ def run_study(store, market, registry, F: pd.DataFrame, rolls, version: str, leg
     R, rows = {}, []
     days = store.calendar.normalize().unique()
     spy, cash = benchmark(market, days)
-    for name, s in S.items():
-        res = run(s, store, market, start=START, **run_kw)
-        r = res.daily.ret.groupby(res.daily.index.normalize()).sum()
+    for name, (s, res, r) in _run_all(S, store, market, **run_kw).items():
         m = standard(r, spy, cash, res.ledger, stock_costs=float(res.daily.stk_cost.sum()))
         R[name] = (s, res, r, m)
     base = R["D0_P10_const_prem"][2]

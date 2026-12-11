@@ -38,3 +38,15 @@ def test_causal_study_runs_and_registers(daily_store, legacy_market, rolls, tmp_
             assert done.loc[f"{n}-vT", "passed"] == (row.passed if HYPOTHESES[n][2] else None)
     d1 = out.set_index("name").loc["D1_size"]
     assert pd.notna(d1.legacy_sum_ret) and d1.ci_lo <= d1.ann_ret_diff_vs_D0 <= d1.ci_hi
+
+
+def test_daily_returns_match_direct_runs(daily_store, legacy_market, rolls):
+    from optbt.research.studies.signals import daily_returns
+    F = with_ranks(surface_features(daily_store, legacy_market))
+    R = daily_returns(daily_store, legacy_market, F, rolls)
+    assert set(R.columns) == set(HYPOTHESES)
+    S = strategies(F, rolls)
+    for n in ("D0_P10_const_prem", "D3_term"):
+        res = run(S[n], daily_store, legacy_market, start=START)
+        r = res.daily.ret.groupby(res.daily.index.normalize()).sum()
+        assert (R[n].dropna() - r).abs().max() < 1e-12 and R[n].dropna().index.equals(r.index)
