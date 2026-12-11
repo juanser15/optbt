@@ -38,3 +38,16 @@ def test_cli_report_end_to_end(tmp_path, monkeypatch):
     assert list(M.name) == ["p10-v1", "Opt X", "SPY"] and list(M.trades) == [40, 77, 1]
     assert M.beta.notna().all()
     assert cli.main(argv) == 2  # never overwrite
+
+
+def test_cli_uses_per_column_tags_from_meta(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "_market_factory", lambda store: FakeMarket())
+    d = tmp_path / "sig-v1"
+    d.mkdir()
+    pd.DataFrame({"A": np.full(300, 1e-4), "B": np.random.default_rng(1).normal(0, 1e-3, 300)}, index=DAYS).to_parquet(
+        d / "returns.parquet")
+    (d / "meta.json").write_text(json.dumps({"tag": "export", "tags": {"A": "prereg", "B": "posthoc"}}))
+    out = tmp_path / "t-v1.html"
+    assert cli.main(["report", f"{d}/returns.parquet:A", f"{d}/returns.parquet:B", "--out", str(out), "--title", "T",
+                     "--no-spy"]) == 0
+    assert list(pd.read_csv(tmp_path / "t-v1-metrics.csv").tag) == ["prereg", "posthoc"]

@@ -88,3 +88,10 @@ def test_definitions_do_not_break_markup(tmp_path):
     html = render([mk("A")], tmp_path / "d-v1.html", "t", "c")["html"].read_text()
     assert "<c_t" not in html and "a_t&lt;c_t" in html
     assert html.index('id="sc"') < html.index("Definitions") < html.index("Method") < html.index("Conclusion")
+
+
+def test_comment_script_label_cannot_break_data_block(tmp_path):
+    lab = "x<!--<script>y"
+    html = render([mk(lab)], tmp_path / "s-v1.html", "t", "c")["html"].read_text()
+    blk = re.search(r'<script type="application/json" id="data">(.*?)</script>', html, re.S).group(1)
+    assert "<" not in blk and json.loads(blk)["runs"][0]["name"] == lab

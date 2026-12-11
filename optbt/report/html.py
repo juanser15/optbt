@@ -137,7 +137,7 @@ def render(runs: list[Run], out, title: str, conclusion: str, method: str = "", 
                    + "</li>" for r in runs)
     start = min(m["start"] for m in mets).date()
     end = max(m["end"] for m in mets).date()
-    data = json.dumps({"runs": blocks}, allow_nan=False, ensure_ascii=False).replace("</", "<\\/")
+    data = json.dumps({"runs": blocks}, allow_nan=False, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
     page = Template(TEMPLATE.read_text()).substitute(
         title=H.escape(title), subtitle=H.escape(f"{len(runs)} runs · {start} to {end} · daily account returns, "
                                                  f"idle cash in T-bills"),

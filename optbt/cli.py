@@ -101,10 +101,11 @@ def _cmd_report(a) -> int:
         side = Path(path).with_name("meta.json")
         meta = json.loads(side.read_text()) if side.exists() else {}
         if "accounts" in Path(path).name:
-            runs += from_accounts(path, {col: label}, market, trades, tag=meta.get("tag", "prereg"),
+            runs += from_accounts(path, {col: label}, market, trades, tag=meta.get("tags", {}).get(col, meta.get("tag", "prereg")),
                                   meta={k: meta[k] for k in ("code_version", "data_version") if k in meta})
         else:
-            runs += from_overlay_returns(path, {col: label}, market, trades, tag=meta.get("tag", "export"),
+            runs += from_overlay_returns(path, {col: label}, market, trades,
+                                         tag=meta.get("tags", {}).get(col, meta.get("tag", "export")),
                                          meta={k: meta[k] for k in ("code_version", "data_version") if k in meta})
     days = pd.DatetimeIndex(sorted(set().union(*[set(r.acct.index) for r in runs])))
     spy = spy_run(market, days)

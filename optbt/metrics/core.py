@@ -29,11 +29,12 @@ def equity(acct: pd.Series) -> pd.Series:
 
 
 def drawdown(eq: pd.Series) -> pd.Series:
-    return eq / eq.cummax() - 1.0
+    """Against the running peak of an equity curve that starts from capital 1 (a first-day loss is a drawdown)."""
+    return eq / eq.cummax().clip(lower=1.0) - 1.0
 
 
 def _max_dd_days(eq: pd.Series) -> int:
-    under = (eq < eq.cummax() - 1e-15).to_numpy()
+    under = (eq < eq.cummax().clip(lower=1.0) - 1e-15).to_numpy()
     best = cur = 0
     for u in under:
         cur = cur + 1 if u else 0

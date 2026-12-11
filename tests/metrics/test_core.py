@@ -93,3 +93,9 @@ def test_rolling_sharpe_window():
     assert rs.iloc[:251].isna().all()
     w = acct.iloc[-252:]
     assert abs(rs.iloc[-1] - (w - 0.0001).mean() / w.std() * np.sqrt(252)) < 1e-12
+
+
+def test_first_day_loss_counts_as_drawdown():
+    days = pd.bdate_range("2021-01-04", periods=4)
+    m = summarize(pd.Series([-0.05, 0.0, 0.0, 0.0], index=days), pd.Series(0.0, index=days))
+    assert abs(m["max_dd"] + 0.05) < 1e-12 and m["max_dd_days"] == 4
