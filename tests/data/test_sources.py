@@ -210,3 +210,15 @@ def test_cboe_through_config(tmp_path):
     pl.ingest_config(str(p))
     df = pd.read_parquet(tmp_path / "s" / "underlying=SPY" / "clock=daily" / "year=2015" / "part.parquet")
     assert set(df.iv_source) == {"vendor"} and len(df) > 0
+
+
+def test_spot_carries_last_close_within_max_age(tmp_path):
+    bars = pd.read_csv(SPOT, parse_dates=["datetime"])
+    bars = bars[bars.datetime < DAY + pd.Timedelta("13h")]  # stock stops at 13:00 (half-day style)
+    p = tmp_path / "half.csv"
+    bars.to_csv(p, index=False)
+    s = src.create("spot", {"source": "bars_file", "path": str(p), "ts_col": "datetime", "max_age": "15min"})
+    g = pd.DatetimeIndex([DAY + pd.Timedelta(x) for x in ("13h", "13h15min", "13h16min")])
+    v = s.at(g)
+    last = bars.close.iloc[-1]
+    assert v.iloc[0] == last and v.iloc[1] == last and np.isnan(v.iloc[2])  # 16 min stale -> missing

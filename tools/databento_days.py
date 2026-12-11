@@ -13,7 +13,8 @@ for jf in ("state_03A.json", "state_03FULL.json"):
         for f in j["files"].values():
             jr[f["filename"]] = (f["sha256"], f["size"], j["job_id"])
 ext = db.ExternalInputs.from_files(str(E / "spy_1min_2025-12_2026-12-v1.csv"), str(E / "BIL_1day-v1.csv"),
-                                   str(E / "bil_div_hist-v1.json"), str(E / "spy_div_hist-v1.json"))
+                                   str(E / "bil_div_hist-v1.json"), str(E / "spy_div_hist-v1.json"),
+                                   spot_max_age="15min")
 for day in sys.argv[1:]:
     rec, t0 = {"date": day}, time.perf_counter()
     files = {}

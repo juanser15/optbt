@@ -59,6 +59,14 @@ About 2 minutes per day end to end, and the download dominates. The `all`/`daily
 
 L1 coverage verified in the journals: cbbo-1m + definition `raw_verified` from 2025-12-08 to 2026-12-04, 249 days (03A plus FULL).
 
+## December 2025 (17 sessions, 2025-12-08 to 12-31)
+- The store holds 1,041,390 rows on the `all` clock, plus `daily` and `1m`. Each day takes about 100–130 s end to end; Dec 24 took 60 s.
+- Dec 24 half day: snapshots run 10:30–12:30 plus 13:15. The stock closes at 13:00, so the 13:15 spot is the last 1-minute close. `bars_file` uses `max_age: 15min`, and anything older than that is rejected.
+- The Dec 19 monthly expiry rolls out of the chain with no breaks. Each day carries 30–35 expiries and 9,760–10,924 contracts.
+- ATM30 ranges from 11.0% to 14.4% and rises on down days. The Dec 10 FOMC compresses it from 13.8% to 12.7%. Realized vol over the month was 8.9%.
+- Parity medians run 2.5–9.3 bps per day. IV coverage is 89–94%, lower in the holiday week. 95% of quotes are at most 0–6 minutes old.
+- Report: `databento-spy-dec2025-validation-v1.html`.
+
 ## Limitations log
 1. Long-dated forwards: the parity residual reaches −18 to −73 bps from 2027 onward. Causes: a short-tenor rate applied to 1–2y tenors, and flat dividend projection with no growth. Fix: an official rate curve (FRED, needs the user's connector) and a dividend growth model.
 2. Dec-2025 expiry: the parity residual is +12.7 bps. The market priced a larger dividend (1.993 paid) than the point-in-time forecast (1.966).
@@ -66,5 +74,5 @@ L1 coverage verified in the journals: cbbo-1m + definition `raw_verified` from 2
 4. Spot has no NBBO, so `spot_bid = spot_ask` = bar close.
 5. The rate proxy depends on the T-bill ETF's distributions, which are monthly and lumpy.
 6. There is no CBOE/L1 overlap (CBOE ends 2023-08, L1 starts 2025-12). Reconciliation against CBOE is only possible on L0 (2013–2021, trades OHLCV, no quotes). That step is still pending.
-7. The rate proxy is noisy day to day: 3.73–4.13% over 5 days. An official T-bill series would fix it.
+7. The rate proxy is noisy day to day: 3.56–4.40% over December. An official T-bill series would fix it.
 8. Statistics/open interest come from a later adapter. OHLCV-derived OI is not allowed.

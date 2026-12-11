@@ -112,10 +112,11 @@ class ExternalInputs:
         self.spot_src, self.rate_src, self.div_src, self.sources = spot_src, rate_src, div_src, sources
 
     @classmethod
-    def from_files(cls, spot_csv: str, bil_csv: str, bil_div_json: str, div_json: str) -> "ExternalInputs":
+    def from_files(cls, spot_csv: str, bil_csv: str, bil_div_json: str, div_json: str,
+                   spot_max_age: str = "0min") -> "ExternalInputs":
         from optbt.data import sources as src
         sp = src.create("spot", {"source": "bars_file", "path": spot_csv, "ts_col": "datetime", "label": "start",
-                                 "tag": SPOT_SOURCE})
+                                 "tag": SPOT_SOURCE, "max_age": spot_max_age})
         rt = src.create("rate", {"source": "tbill_etf", "prices": bil_csv, "dividends": bil_div_json,
                                  "window": RATE_WINDOW})
         dv = src.create("dividends", {"source": "exdate_history", "path": div_json})

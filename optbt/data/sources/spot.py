@@ -20,7 +20,7 @@ class BarsFile:
 
     def __init__(self, path: str, ts_col: str = "datetime", close_col: str = "close",
                  label: Literal["start", "end"] = "start", interval: str = "1min", tz: str | None = None,
-                 tag: str = "ext_1m_bar_close"):
+                 tag: str = "ext_1m_bar_close", max_age: str = "0min"):
         df = _read(path)
         ts = pd.to_datetime(df[ts_col])
         if tz is not None:
@@ -33,14 +33,21 @@ class BarsFile:
         if not s.index.is_unique:
             raise ValueError(f"duplicate bar timestamps in {path}")
         self.close_at_end, self.path, self.tag = s, str(path), tag
+        self.max_age = pd.Timedelta(max_age)
         self._desc = dict(source=self.source_name, path=str(path), sha256=file_sha256(str(path)), label=label,
-                          interval=interval, tag=tag)
+                          interval=interval, tag=tag, max_age=max_age)
 
     def at(self, grid: pd.DatetimeIndex) -> pd.Series:
-        """Close of the bar that ends exactly at each grid time (NaN if absent)."""
-        s = self.close_at_end.reindex(grid)
-        s.index = grid
-        return s
+        """Close of the last bar ending at or before each grid time, at most max_age old (default: exact match).
+        Used e.g. on half days, when the stock closes at 13:00 and options trade until 13:15."""
+        if self.max_age <= pd.Timedelta(0):
+            s = self.close_at_end.reindex(grid)
+            s.index = grid
+            return s
+        g = pd.DataFrame({"t": grid})
+        b = pd.DataFrame({"t": self.close_at_end.index, "v": self.close_at_end.values})
+        m = pd.merge_asof(g, b, on="t", direction="backward", tolerance=self.max_age)
+        return pd.Series(m.v.values, index=grid, name="spot")
 
     def describe(self) -> dict:
         return dict(self._desc)
