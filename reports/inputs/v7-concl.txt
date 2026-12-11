@@ -1,0 +1,1 @@
+The paper-faithful gamma-neutral collar behaves like insurance, not alpha. Run all the time it roughly halves SPY's drawdown and gives up 2 to 3 points of CAGR. Run only in HMM risk-off it adds nothing over T-bills. The skew filter keeps more upside but gives back most of the drawdown benefit. No cell passed its preregistered criteria.
