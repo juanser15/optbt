@@ -363,3 +363,70 @@ def ingest_day(definition_path: str, cbbo_path: str, ext: ExternalInputs, out_ro
                                 days=days_sorted, adapter_version=ADAPTER_VERSION,
                                 created_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))])
     return dm
+
+
+# ---- raw DBN -> per-underlying Parquet subset (local derived cache; raw journals untouched) ----------------------
+_UNDEF_PRICE = np.iinfo(np.int64).max
+_UNDEF_TS = np.iinfo(np.uint64).max
+
+
+def _px(a: np.ndarray):
+    import pyarrow as pa
+    return pa.array(a.astype(np.int64), mask=(a == _UNDEF_PRICE), type=pa.int64())
+
+
+def _ts(a: np.ndarray):
+    import pyarrow as pa
+    return pa.array(a.astype(np.int64), mask=(a == _UNDEF_TS), type=pa.timestamp("ns", tz="UTC"))
+
+
+def _str(a: np.ndarray):
+    import pyarrow as pa
+    return pa.array(np.char.decode(a, "ascii"), type=pa.string())
+
+
+def extract_dbn(definition_dbn: str, cbbo_dbn: str, underlying: str, out_dir: str,
+                chunk: int = 2_000_000) -> tuple[str, str]:
+    """Decode one day's definition + cbbo-1m DBN, keep `underlying` only, and write two Parquet files with the column
+    names, types and null convention of the Meridium Parquet (int64 fixed 1e-9 prices, null = undefined).
+    The cbbo file is streamed in chunks and filtered by instrument_id before it is materialised."""
+    import databento
+    import pyarrow as pa
+
+    meta = {b"databento:fixed_price_scale": str(PRICE_SCALE_INT).encode()}
+    dstore = databento.DBNStore.from_file(definition_dbn)
+    d = dstore.to_ndarray()
+    d = d[np.char.decode(d["underlying"], "ascii") == underlying]
+    dtab = pa.table({
+        "ts_recv": _ts(d["ts_recv"]), "instrument_id": pa.array(d["instrument_id"], type=pa.uint32()),
+        "raw_symbol": _str(d["raw_symbol"]), "instrument_class": _str(d["instrument_class"]),
+        "expiration": _ts(d["expiration"]), "strike_price": _px(d["strike_price"]), "underlying": _str(d["underlying"]),
+    })
+    dtab = dtab.cast(dtab.schema.set(dtab.schema.get_field_index("strike_price"),
+                                     pa.field("strike_price", pa.int64(), metadata=meta)))
+    day = Path(definition_dbn).name.split(".")[0]
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    d_path, q_path = out / f"{day}.{underlying}.definition.parquet", out / f"{day}.{underlying}.cbbo-1m.parquet"
+    pq.write_table(dtab, d_path)
+    ids = np.unique(d["instrument_id"])
+    writer = None
+    qstore = databento.DBNStore.from_file(cbbo_dbn)
+    schema = pa.schema([pa.field("ts_recv", pa.timestamp("ns", tz="UTC")), pa.field("instrument_id", pa.uint32()),
+                        pa.field("bid_px_00", pa.int64(), metadata=meta), pa.field("ask_px_00", pa.int64(), metadata=meta),
+                        pa.field("bid_sz_00", pa.uint32()), pa.field("ask_sz_00", pa.uint32())])
+    try:
+        for a in qstore.to_ndarray(count=chunk):
+            a = a[np.isin(a["instrument_id"], ids)]
+            if len(a) == 0:
+                continue
+            t = pa.table([_ts(a["ts_recv"]), pa.array(a["instrument_id"], type=pa.uint32()), _px(a["bid_px_00"]),
+                          _px(a["ask_px_00"]), pa.array(a["bid_sz_00"], type=pa.uint32()),
+                          pa.array(a["ask_sz_00"], type=pa.uint32())], schema=schema)
+            if writer is None:
+                writer = pq.ParquetWriter(q_path, schema, compression="zstd")
+            writer.write_table(t)
+    finally:
+        if writer is not None:
+            writer.close()
+    return str(d_path), str(q_path)

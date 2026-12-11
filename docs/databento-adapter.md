@@ -38,6 +38,27 @@ Optimizations so far:
 - An integer minute-of-day replaced `strftime` over 4M rows: 27 s → 0.8 s.
 - Building in grid blocks, categorical labels and 50 bisection steps cut 1m from 5.9 GB / 138 s to 3.6 GB / 56 s, with identical output.
 
+## Five-day validation (2025-12-08 to 12-12, raw DBN path)
+Each day goes through the same steps:
+1. Download the raw journal files through a temporary Drive URL.
+2. Check SHA-256 and size against `state_03A.json` / `state_03FULL.json`.
+3. Run `extract_dbn`, a streamed decode with an `instrument_id` filter, to get the SPY subset.
+4. Delete the raw files.
+5. Ingest the `daily`, `all` and `1m` clocks.
+
+On 2025-12-08, the DBN path and Meridium's Parquet path give identical definitions and quotes (`test_dbn_extract_matches_meridium_parquet`).
+
+| Day | cbbo raw | Download | Extract | SPY subset | daily / all / 1m | IV cov. | Parity med. |
+|---|---|---|---|---|---|---|---|
+| 12-09 | 999 MB | 40 s | 10 s | 35 MB | 2.0 / 2.8 / 57 s | 93.8% | 8.0 bps |
+| 12-10 | 1,019 MB | 43 s | 11 s | 36 MB | 1.9 / 3.2 / 57 s | 94.3% | 9.1 bps |
+| 12-11 | 1,063 MB | 49 s | 10 s | 36 MB | 1.9 / 3.3 / 56 s | 94.0% | 9.3 bps |
+| 12-12 | 1,093 MB | 49 s | 11 s | 36 MB | 2.4 / 4.0 / 60 s | 94.0% | 4.3 bps |
+
+About 2 minutes per day end to end, and the download dominates. The `all`/`daily` clocks alone take about 65 s per day.
+
+L1 coverage verified in the journals: cbbo-1m + definition `raw_verified` from 2025-12-08 to 2026-12-04, 249 days (03A plus FULL).
+
 ## Limitations log
 1. Long-dated forwards: the parity residual reaches −18 to −73 bps from 2027 onward. Causes: a short-tenor rate applied to 1–2y tenors, and flat dividend projection with no growth. Fix: an official rate curve (FRED, needs the user's connector) and a dividend growth model.
 2. Dec-2025 expiry: the parity residual is +12.7 bps. The market priced a larger dividend (1.993 paid) than the point-in-time forecast (1.966).
@@ -45,4 +66,5 @@ Optimizations so far:
 4. Spot has no NBBO, so `spot_bid = spot_ask` = bar close.
 5. The rate proxy depends on the T-bill ETF's distributions, which are monthly and lumpy.
 6. There is no CBOE/L1 overlap (CBOE ends 2023-08, L1 starts 2025-12). Reconciliation against CBOE is only possible on L0 (2013–2021, trades OHLCV, no quotes). That step is still pending.
-7. Statistics/open interest come from a later adapter. OHLCV-derived OI is not allowed.
+7. The rate proxy is noisy day to day: 3.73–4.13% over 5 days. An official T-bill series would fix it.
+8. Statistics/open interest come from a later adapter. OHLCV-derived OI is not allowed.

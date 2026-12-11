@@ -197,3 +197,22 @@ def test_1m_clock_stays_as_day_files(tmp_path, ext):
     assert not (part / "year=2025").exists()  # minute clock is read per day, never compacted into a year file
     man = json.loads((part / "manifest.json").read_text())
     assert man[0]["days"][0]["rows"] == len(pd.read_parquet(part / "_days" / f"date={DAY}.parquet"))
+
+
+# ---- DBN extraction (raw journals -> SPY subset Parquet). Integration: needs the real 2025-12-08 files. ----------
+RAW = Path("/home/claude/meridium_dbn/raw5")
+PILOT = Path("/home/claude/meridium_dbn/pilot")
+
+
+@pytest.mark.skipif(not (RAW / "opra-pillar-20251208.cbbo-1m.dbn.zst").exists()
+                    or not (PILOT / "opra-pillar-20251208.cbbo-1m.parquet").exists(), reason="raw 2025-12-08 not present")
+def test_dbn_extract_matches_meridium_parquet(tmp_path):
+    d_p, q_p = db.extract_dbn(str(RAW / "opra-pillar-20251208.definition.dbn.zst"),
+                              str(RAW / "opra-pillar-20251208.cbbo-1m.dbn.zst"), "SPY", str(tmp_path))
+    a_def = db.read_definitions(d_p, "SPY")
+    b_def = db.read_definitions(str(PILOT / "opra-pillar-20251208.definition.parquet"), "SPY")
+    pd.testing.assert_frame_equal(a_def.sort_values("instrument_id").reset_index(drop=True),
+                                  b_def.sort_values("instrument_id").reset_index(drop=True))
+    a_q = db.read_cbbo(q_p, a_def.instrument_id.values)
+    b_q = db.read_cbbo(str(PILOT / "opra-pillar-20251208.cbbo-1m.parquet"), b_def.instrument_id.values)
+    pd.testing.assert_frame_equal(a_q, b_q)
