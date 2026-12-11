@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>$title</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="$katex_css">
+<script src="$plotly"></script>
+<script defer src="$katex_js"></script>
+<script defer src="$katex_auto" onload="renderMathInElement(document.body,{delimiters:[{left:'$$$$',right:'$$$$',display:true},{left:'\\(',right:'\\)',display:false}]});"></script>
+<style>
+:root{--ink:#1f2a44;--muted:#5f6368;--rule:#e3e5e8;--bg:#fff;--card:#f7f8fa}
+*{box-sizing:border-box}body{font-family:-apple-system,"Segoe UI",Helvetica,Arial,sans-serif;color:var(--ink);background:var(--bg);margin:0}
+main{max-width:1120px;margin:0 auto;padding:28px 24px 48px}
+h1{font-size:22px;margin:0 0 4px}h2{font-size:15px;margin:30px 0 6px;letter-spacing:.2px}
+.sub{color:var(--muted);font-size:13px}
+.kpis{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin:18px 0 6px}
+.kpi{background:var(--card);border:1px solid var(--rule);border-radius:8px;padding:10px 12px}
+.kpi .l{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.4px}.kpi .v{font-size:20px;font-weight:600;margin-top:2px}
+.kpi .n{font-size:11px;color:var(--muted)}
+.chart{height:360px}.chart.s{height:300px}
+.tog{font-size:12px;color:var(--muted);margin-left:8px;cursor:pointer;user-select:none}
+table{border-collapse:collapse;width:100%;font-size:12.5px;margin-top:6px}
+th,td{padding:6px 8px;border-bottom:1px solid var(--rule);text-align:right;white-space:nowrap}
+th{cursor:pointer;color:var(--muted);font-weight:600;position:sticky;top:0;background:#fff}th:hover{color:var(--ink)}
+td:first-child,th:first-child{text-align:left}td .sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.defs{display:grid;grid-template-columns:1fr 1fr;gap:4px 28px;font-size:13px}
+.method,.concl{font-size:13.5px;line-height:1.55;max-width:900px}
+.concl{background:var(--card);border-left:3px solid #257de0;padding:12px 16px;border-radius:4px}
+.tag{font-size:11px;color:var(--muted)}
+footer{color:var(--muted);font-size:11px;margin-top:30px}
+</style></head><body><main>
+<h1>$title</h1><div class="sub">$subtitle</div>
+<div class="kpis">$kpis</div>
+<h2>Equity, growth of 1 <span class="tog" id="logtog">log scale: off</span></h2><div id="eq" class="chart"></div>
+<h2>Drawdown</h2><div id="dd" class="chart s"></div>
+<h2>Calendar-year returns</h2><div id="yr" class="chart s"></div>
+<h2>Rolling 1-year Sharpe</h2><div id="rs" class="chart s"></div>
+<h2>Scorecard <span class="tag">click a column to sort</span></h2>
+<div style="overflow-x:auto"><table id="sc"><thead><tr>$sc_head</tr></thead><tbody>$sc_rows</tbody></table></div>
+<h2>Definitions</h2><div class="defs">$defs</div>
+<h2>Method</h2><div class="method">$method</div>
+<h2>Conclusion</h2><div class="concl">$conclusion</div>
+<footer>$footer</footer>
+</main>
+<script type="application/json" id="data">$data</script>
+<script>
+const D=JSON.parse(document.getElementById('data').textContent);
+const cfg={displayModeBar:false,responsive:true};
+const base=(y)=>({margin:{l:58,r:16,t:8,b:36},hovermode:'x unified',plot_bgcolor:'#fff',paper_bgcolor:'#fff',
+ font:{size:12,color:'#1f2a44'},legend:{orientation:'h',y:1.1,x:0},xaxis:{showgrid:false,linecolor:'#c8ccd0'},
+ yaxis:Object.assign({gridcolor:'#eef0f2',zeroline:false},y||{})});
+const tr=(r,key,fmt)=>({x:r.series.dates,y:r.series[key],name:r.name,type:'scatter',mode:'lines',
+ line:{color:r.color,width:r.idx===0?2.2:1.4},hovertemplate:'%{y:'+fmt+'}<extra>'+r.name.replace(/</g,'&lt;')+'</extra>'});
+Plotly.newPlot('eq',D.runs.map(r=>tr(r,'equity','.3f')),base({tickformat:'.2f'}),cfg);
+let lg=false;document.getElementById('logtog').onclick=function(){lg=!lg;Plotly.relayout('eq',{'yaxis.type':lg?'log':'linear'});this.textContent='log scale: '+(lg?'on':'off');};
+Plotly.newPlot('dd',D.runs.map(r=>tr(r,'drawdown','.1%')),base({tickformat:'.0%'}),cfg);
+Plotly.newPlot('rs',D.runs.map(r=>tr(r,'rolling_sharpe','.2f')),base({tickformat:'.1f'}),cfg);
+Plotly.newPlot('yr',D.runs.map(r=>({x:r.years.map(String),y:r.annual,name:r.name,type:'bar',marker:{color:r.color},
+ hovertemplate:'%{y:.1%}<extra>'+r.name.replace(/</g,'&lt;')+'</extra>'})),Object.assign(base({tickformat:'.0%'}),{barmode:'group',hovermode:'x unified'}),cfg);
+document.querySelectorAll('#sc th').forEach((th,i)=>{let asc=false;th.onclick=()=>{asc=!asc;const tb=document.querySelector('#sc tbody');
+ const rows=[...tb.rows];rows.sort((a,b)=>{const x=a.cells[i].dataset.v,y=b.cells[i].dataset.v;const nx=parseFloat(x),ny=parseFloat(y);
+ const c=(isNaN(nx)||isNaN(ny))?String(x).localeCompare(String(y)):nx-ny;return asc?c:-c;});rows.forEach(r=>tb.appendChild(r));};});
+</script></body></html>
