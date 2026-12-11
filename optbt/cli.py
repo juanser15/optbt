@@ -121,6 +121,19 @@ def _cmd_report(a) -> int:
     return 0
 
 
+def _cmd_ingest(a) -> int:
+    from optbt.data import sources as src
+    from optbt.data.pipeline import ingest_config
+    if a.list_sources:
+        for kind, names in src.available().items():
+            print(f"{kind}: {', '.join(names)}")
+        return 0
+    for rec in ingest_config(a.config):
+        keys = ("date", "clock", "rows", "iv_coverage", "parity_median_abs_bps")
+        print(json.dumps({k: rec[k] for k in keys if k in rec}, default=str))
+    return 0
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="optbt")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -145,8 +158,11 @@ def main(argv=None) -> int:
     rp.add_argument("--trades-json", help="{label: trade count} for panel runs")
     rp.add_argument("--no-spy", action="store_true")
     rp.add_argument("--store", default="store")
+    ig = sub.add_parser("ingest", help="build a chain store from any configured sources (YAML)")
+    ig.add_argument("--config", help="YAML: underlying, out, clocks, days, chain/spot/rate/dividends")
+    ig.add_argument("--list-sources", action="store_true", help="print the registered source names")
     a = p.parse_args(argv)
-    return {"run": _cmd_run, "qa": _cmd_qa, "report": _cmd_report}[a.cmd](a)
+    return {"run": _cmd_run, "qa": _cmd_qa, "report": _cmd_report, "ingest": _cmd_ingest}[a.cmd](a)
 
 
 if __name__ == "__main__":

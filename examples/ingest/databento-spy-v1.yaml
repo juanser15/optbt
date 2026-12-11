@@ -1,0 +1,16 @@
+# SPY options from Databento OPRA (Meridium Parquet), independent stock bars, T-bill ETF rate, ex-date dividends.
+# Run: python -m optbt.cli ingest --config examples/ingest/databento-spy-v1.yaml
+underlying: SPY
+out: store_databento
+clocks: [all, daily]          # also: 1m (stored per day)
+days: {start: 2025-12-08, end: 2025-12-12}   # or a list, or omit for every day the source has
+chain:
+  source: databento_parquet   # or databento_dbn (raw .dbn.zst + cache_dir), tabular_quotes, cboe
+  definition: data/opra-pillar-{date:%Y%m%d}.SPY.definition.parquet
+  cbbo: data/opra-pillar-{date:%Y%m%d}.SPY.cbbo-1m.parquet
+spot: {source: bars_file, path: data/spy_1min.csv, ts_col: datetime, close_col: close, label: start}
+rate: {source: tbill_etf, prices: data/BIL_1day.csv, dividends: data/bil_div.json, window: 21}
+# rate: {source: series_file, path: data/DTB3.csv, date_col: DATE, value_col: DTB3, units: percent}
+# rate: {source: constant, value: 0.04}
+dividends: {source: exdate_history, path: data/spy_div.json}
+# dividends: {source: constant_yield, value: 0.013}   or   {source: none}

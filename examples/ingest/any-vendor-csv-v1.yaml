@@ -1,0 +1,13 @@
+# Any vendor as a flat table: one row per contract per quote time. Map your column names; nothing else changes.
+underlying: QQQ
+out: store_qqq
+clocks: [daily]
+chain:
+  source: tabular_quotes
+  path: data/qqq_quotes_{date:%Y%m%d}.csv
+  columns: {ts: quote_datetime, expiry: expiration, type: option_type, strike: strike, bid: bid, ask: ask}
+  ts_label: end               # 'start' if each row describes the minute that begins at its time
+  tz: America/New_York        # timezone of naive timestamps in the file
+spot: {source: bars_file, path: data/qqq_1min.csv, ts_col: datetime, label: start}
+rate: {source: constant, value: 0.04}
+dividends: {source: constant_yield, value: 0.006}
