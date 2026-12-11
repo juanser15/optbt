@@ -1,4 +1,5 @@
 """python -m optbt.cli run <strategy.py> --out runs/<name>-vN/ [--store store] [--clock daily] [--start] [--end]
+python -m optbt.cli report SPEC [SPEC ...] --out reports/<name>-vN.html --title T [--conclusion-file F] [--trades-json F]
 
 The strategy file defines `strategy` (an optbt Strategy) and may define `market_kwargs` (dict for MarketData).
 Output directories carry a version suffix and are never overwritten."""
@@ -72,6 +73,53 @@ def _cmd_qa(a) -> int:
     return 0
 
 
+def _market_factory(store):
+    from optbt.data.market import MarketData
+    return MarketData(store, clock="daily")
+
+
+def _cmd_report(a) -> int:
+    from optbt.report.html import render
+    from optbt.report.runs import from_accounts, from_overlay_returns, from_run_dir, parse_spec, spy_run
+    out = Path(a.out)
+    if not re.search(r"-v\d+\.html$", out.name):
+        print(f"report name must end in -vN.html, got {out.name!r}", file=sys.stderr)
+        return 2
+    stem = out.with_suffix("")
+    if any(q.exists() for q in (out, Path(f"{stem}-metrics.csv"), Path(f"{stem}-daily.csv"))):
+        print(f"{out} exists: pick the next version, reports are never overwritten", file=sys.stderr)
+        return 2
+    market = _market_factory(a.store)
+    trades = json.loads(Path(a.trades_json).read_text()) if a.trades_json else {}
+    runs = []
+    for spec in a.specs:
+        path, col, label = parse_spec(spec)
+        if col is None:
+            runs.append(from_run_dir(path, market))
+            continue
+        label = label or col
+        side = Path(path).with_name("meta.json")
+        meta = json.loads(side.read_text()) if side.exists() else {}
+        if "accounts" in Path(path).name:
+            runs += from_accounts(path, {col: label}, market, trades, tag=meta.get("tag", "prereg"),
+                                  meta={k: meta[k] for k in ("code_version", "data_version") if k in meta})
+        else:
+            runs += from_overlay_returns(path, {col: label}, market, trades, tag=meta.get("tag", "export"),
+                                         meta={k: meta[k] for k in ("code_version", "data_version") if k in meta})
+    days = pd.DatetimeIndex(sorted(set().union(*[set(r.acct.index) for r in runs])))
+    spy = spy_run(market, days)
+    if not a.no_spy:
+        runs.append(spy)
+    read = lambda f: Path(f).read_text().strip() if f else ""
+    res = render(runs, out, a.title, read(a.conclusion_file), read(a.method_file), spy=spy.acct)
+    M = res["metrics"]
+    for _, m in M.iterrows():
+        print(f"{m['name']}: CAGR {m.cagr:.2%}  Sharpe {m.sharpe:.2f}  vol {m.vol:.2%}  max DD {m.max_dd:.2%}  "
+              f"trades {'n/a' if pd.isna(m.trades) else int(m.trades)}")
+    print(f"wrote {res['html']}")
+    return 0
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="optbt")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -87,8 +135,17 @@ def main(argv=None) -> int:
     q.add_argument("--clock", default="daily", choices=["daily", "all"])
     q.add_argument("--every", type=int, default=20, help="sample every N-th snapshot")
     q.add_argument("--out", required=True)
+    rp = sub.add_parser("report", help="HTML + CSV report of one or more runs, side by side")
+    rp.add_argument("specs", nargs="+", help="run folder, or FILE.parquet:COLUMN[=Label]")
+    rp.add_argument("--out", required=True, help="reports/NAME-vN.html")
+    rp.add_argument("--title", required=True)
+    rp.add_argument("--conclusion-file")
+    rp.add_argument("--method-file")
+    rp.add_argument("--trades-json", help="{label: trade count} for panel runs")
+    rp.add_argument("--no-spy", action="store_true")
+    rp.add_argument("--store", default="store")
     a = p.parse_args(argv)
-    return _cmd_run(a) if a.cmd == "run" else _cmd_qa(a)
+    return {"run": _cmd_run, "qa": _cmd_qa, "report": _cmd_report}[a.cmd](a)
 
 
 if __name__ == "__main__":
