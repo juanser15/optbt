@@ -26,6 +26,13 @@ class Monthly:
 
 
 @dataclass(frozen=True)
+class Daily:
+    """Open a new book every trading day at the first snapshot at or after `time` (HH:MM, New York). On the 1m clock
+    that is the minute itself; on coarser clocks the next snapshot. Days without such a snapshot are skipped."""
+    time: str = "10:30"
+
+
+@dataclass(frozen=True)
 class RollDates:
     """Explicit roll dates (YYYY-MM-DD), optionally with the expiry to trade on each (for FromSchedule)."""
     dates: tuple[str, ...]
@@ -240,7 +247,7 @@ def _canon(x, seen: set | None = None):
 @dataclass(frozen=True)
 class Strategy:
     underlying: str
-    schedule: Monthly | RollDates
+    schedule: Monthly | RollDates | Daily
     legs: tuple[Leg, ...]
     tenor: TargetDTE | NearestMonthly | NearestExpiry | FromSchedule | TenorRule
     sizing: Contracts | Premium | Vega | Delta | Budget = Contracts()
@@ -251,6 +258,9 @@ class Strategy:
     hooks: dict = field(default_factory=dict)
     max_stale: int = 5   # calendar steps a held leg may be marked on a carried quote before the run is flagged
     leg_rule: Callable | None = None  # fn(signal_row) -> tuple[Leg, ...]: the structure to open at each roll
+    # expiry settlement spot: "snapshot" = spot at the last snapshot on or before expiry; "close" = the market's
+    # official close that day (SPY options settle on the 16:00 close) - use it for 0DTE / intraday clocks
+    settle: Literal["snapshot", "close"] = field(default="snapshot", metadata={"canon_omit_default": True})
 
     def __post_init__(self):
         object.__setattr__(self, "legs", tuple(self.legs))
@@ -282,4 +292,5 @@ class Strategy:
                 and isinstance(self.sizing, Contracts) and not isinstance(self.tenor, TenorRule)
                 and all(not isinstance(l.qty, str) and not l.gamma_match for l in self.legs)
                 and not any(isinstance(r, KeepIf) for r in self.rules)
-                and self.hedge.delta == "chain" and self.leg_rule is None)
+                and self.hedge.delta == "chain" and self.leg_rule is None
+                and self.settle == "snapshot")  # close settlement runs on the loop (fast-path cache keys exclude it)

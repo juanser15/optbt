@@ -16,6 +16,17 @@ from optbt.data.manifest import data_version, read_manifests
 PICK_MAX_REL_SPREAD, PICK_MAX_ABS_SPREAD = 0.9, 0.20
 
 
+def chain_files(part: Path) -> list[str]:
+    """Parquet sources of one clock: year partitions when the clock is compacted, else the per-day staged files
+    (the 1m clock is only ever stored per day)."""
+    part = Path(part)
+    if any(part.glob("year=*/part.parquet")):
+        return [f"{part}/*/part.parquet"]
+    if any((part / "_days").glob("date=*.parquet")):
+        return [f"{part}/_days/date=*.parquet"]
+    raise FileNotFoundError(f"no chain partitions under {part}")
+
+
 def is_monthly(expiry: str) -> bool:
     """Standard monthly expiry: the third Friday of the month, or the Saturday after it (pre-2015 convention)."""
     d = pd.Timestamp(expiry)
@@ -103,7 +114,7 @@ class ChainStore:
         c = duckdb.connect()
         c.execute("SET enable_progress_bar=false")
         files = ([str(part / f"year={y}" / "part.parquet") for y in self.years] if self.years
-                 else [f"{part}/*/part.parquet"])
+                 else chain_files(part))
         src = "[" + ", ".join(f"'{f}'" for f in files) + "]"
         dte = (f" AND date_diff('day', CAST(ts AS DATE), CAST(expiry AS DATE)) <= {int(self.max_dte)}"
                if self.max_dte is not None else "")

@@ -8,6 +8,7 @@ import duckdb
 import numpy as np
 import pandas as pd
 
+from optbt.data.store import chain_files
 from optbt.data.manifest import data_version, read_manifests
 
 SPOT_SPREAD_FALLBACK = 0.01  # $ when the chain carries no usable underlying quote (missing or crossed)
@@ -130,7 +131,7 @@ class MarketData:
             return pd.read_parquet(cache)
         df = _con().execute(f"""SELECT ts, median((spot_bid + spot_ask) / 2) FILTER (WHERE spot_bid > 0) AS s,
                 median(spot_ask - spot_bid) FILTER (WHERE spot_bid > 0) AS sp
-                FROM read_parquet('{self.part}/*/part.parquet') GROUP BY ts ORDER BY ts""").df().set_index("ts")
+                FROM read_parquet({chain_files(self.part)}) GROUP BY ts ORDER BY ts""").df().set_index("ts")
         df.to_parquet(cache)
         return df
 

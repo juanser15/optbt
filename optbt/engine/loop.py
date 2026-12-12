@@ -17,8 +17,8 @@ from optbt.pricing.bs import bs_greeks
 from optbt.engine.result import DAILY_COLS, EVENT_COLS, LEDGER_COLS, RunResult
 from optbt.engine.state import Book, LegPos
 from optbt.engine.triggers import evaluate_triggers, restrike
-from optbt.spec.rules import KeepIf, TRIGGERS
-from optbt.spec.strategy import (Budget, Contracts, Delta, FromSchedule, Monthly, NearestExpiry, NearestMonthly, Premium,
+from optbt.spec.rules import ExitAt, KeepIf, TRIGGERS
+from optbt.spec.strategy import (Budget, Contracts, Daily, Delta, FromSchedule, Monthly, NearestExpiry, NearestMonthly, Premium,
                                  RollDates, Strategy, TargetDTE, TenorRule, Vega, check_gamma_neutral)
 
 
@@ -77,6 +77,7 @@ def unsupported(s: Strategy) -> list[str]:
 
 
 EVENT_ORDER = ("skip_roll", "roll_moved", "expiry_settle", "early_exercise", "keep", "own_delta_pick", "roll", "trigger",
+               "exit",
                "restrike_skipped",
                "early_exercise_risk", "stale_breach")
 
@@ -155,6 +156,13 @@ class _Run:
             for k in np.flatnonzero(np.r_[True, ym[1:] != ym[:-1]]):
                 kk = int(np.searchsorted(self.cal_days.values, self.cal_days.values[k], "right")) - 1
                 out.append((kk, None))
+        elif isinstance(sch, Daily):
+            hh, mm = (int(x) for x in sch.time.split(":"))
+            tod = (self.cal.values.astype("datetime64[m]").astype(np.int64) % 1440)
+            ok = tod >= hh * 60 + mm
+            idx = np.flatnonzero(ok)
+            _, first = np.unique(self.day_n[idx], return_index=True)  # first snapshot at/after `time` each day
+            out.extend((int(idx[f]), None) for f in first)
         return [(k, e) for k, e in out if self.i_start <= k <= self.i_end]
 
     def resolve_tenor(self, tenor, i: int, sched_exp: str | None, row) -> str | None:
@@ -272,6 +280,13 @@ class _Run:
         """intrinsic value at the last snapshot on or before expiry, no cost; returns book value.
         Spot: the snapshot's, else the last finite spot at or before it."""
         S = self.spot[i]
+        if self.s.settle == "close":
+            day = self.cal_days[i]
+            c = self.mkt.close_series
+            if day in c.index and np.isfinite(c.loc[day]):
+                S = float(c.loc[day])
+            else:
+                self.event(i, "expiry_settle", f"{book.expiry}: no close for {day.date()}, snapshot spot used")
         if not np.isfinite(S):
             ok = np.flatnonzero(np.isfinite(self.spot[:i + 1]))
             S = self.spot[ok[-1]] if len(ok) else np.nan
@@ -409,6 +424,7 @@ class _Run:
         R = self.rolls()
         keepif = next((r for r in self.s.rules if isinstance(r, KeepIf)), None)
         trig_rules = [r for r in self.s.rules if isinstance(r, TRIGGERS)]
+        exit_at = next((r for r in self.s.rules if isinstance(r, ExitAt)), None)
         v_prev = 0.0
         for r, (i0, sexp) in enumerate(R):
             i1 = R[r + 1][0] if r + 1 < len(R) else self.i_end
@@ -459,6 +475,18 @@ class _Run:
                     v, v_after = self.exercise_calls(book, i, v)
                 self.opt_pnl[i] += v - v_prev
                 v = v_after
+                if exit_at is not None and i < i1 and not book.settled and abs(book.entry_val) > 0:
+                    pnl, base = v - book.entry_val, abs(book.entry_val)
+                    hit = ("take_profit" if exit_at.take_profit is not None and pnl >= exit_at.take_profit * base else
+                           "stop_loss" if exit_at.stop_loss is not None and pnl <= -exit_at.stop_loss * base else None)
+                    if hit:
+                        self.opt_cost[i] += self.trade(book, i, -1, "exit_close")
+                        book.settled = True  # flat until the next scheduled entry
+                        self.event(i, "exit", f"{hit}: P&L {pnl:+.2f} on |entry| {base:.2f}")
+                        self.book_delta[i] = 0.0
+                        self.opt_value[i] = 0.0
+                        v_prev = 0.0
+                        continue
                 if i < i1 and trig_rules and not book.settled:
                     fired = evaluate_triggers(self, i, self.s.rules, self.row(i), book=book, value=v)
                     if fired is not None:

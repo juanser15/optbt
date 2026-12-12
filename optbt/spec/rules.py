@@ -49,4 +49,17 @@ class NoResetBelowDTE:
     days: int = 10
 
 
+@dataclass(frozen=True)
+class ExitAt:
+    """Close the whole book and stay flat until the next scheduled entry when its P&L since entry (at mid, before
+    costs) reaches +take_profit x |entry value| or -stop_loss x |entry value|; |entry value| is the credit received
+    (short premium) or the debit paid. Checked at every snapshot of the clock (every minute on the 1m clock)."""
+    take_profit: float | None = None
+    stop_loss: float | None = None
+
+    def __post_init__(self):
+        if self.take_profit is None and self.stop_loss is None:
+            raise ValueError("ExitAt needs take_profit and/or stop_loss")
+
+
 TRIGGERS = (DeltaTrigger, GainTrigger, VolTrigger)
