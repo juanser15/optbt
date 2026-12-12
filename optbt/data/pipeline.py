@@ -155,6 +155,27 @@ def parity_qa(chain: pd.DataFrame, band: float = 0.02) -> pd.DataFrame:
     return out
 
 
+def implied_rate(chain: pd.DataFrame, min_days: int = 14, max_days: int = 100, band: float = 0.02) -> float | None:
+    """QA only: median rate solving C - P = S e^{-qT} - K e^{-rT} on near-the-money pairs (given the q used)."""
+    c = chain[(chain.bid > 0) & ((chain.strike / chain.spot_bid - 1).abs() < band)]
+    c = c.assign(mid=(c.bid + c.ask) / 2, type=c.type.astype(str))
+    w = c.pivot_table(index=["ts", "expiry", "strike"], columns="type", values="mid").dropna()
+    if w.empty or not {"C", "P"} <= set(w.columns):
+        return None
+    k = c.drop_duplicates(["ts", "expiry", "strike"]).set_index(["ts", "expiry", "strike"]).loc[w.index]
+    T = ((pd.to_datetime(k.index.get_level_values("expiry")) + pd.Timedelta("16h")
+          - k.index.get_level_values("ts")).total_seconds() / YEAR_SEC).values
+    ok = (T > min_days / 365) & (T < max_days / 365)
+    if not ok.any():
+        return None
+    K = k.index.get_level_values("strike").values
+    disc = (k.spot_bid.values * np.exp(-k.q.values * T) - (w.C.values - w.P.values)) / K
+    with np.errstate(invalid="ignore", divide="ignore"):
+        r = -np.log(disc[ok]) / T[ok]
+    r = r[np.isfinite(r)]
+    return float(np.median(r)) if len(r) else None
+
+
 # ---- store -----------------------------------------------------------------------------------------------------
 def day_stats(ch: pd.DataFrame, defs: pd.DataFrame) -> dict:
     qa = parity_qa(ch)
@@ -164,7 +185,7 @@ def day_stats(ch: pd.DataFrame, defs: pd.DataFrame) -> dict:
                 dropped_root=int(defs.attrs.get("dropped_root", 0)), dropped_no_ask=int(ch.attrs["n_asof"] - len(ch)),
                 iv_coverage=float(ch.iv.notna().mean()), rate=ch.attrs["rate"], rate_asof=ch.attrs["rate_asof"],
                 iv_source=IV_SOURCE, parity_median_abs_bps=float(qa.abs_resid_bps.median()) if len(qa) else None,
-                quote_age_p95_min=float(np.percentile(ch.quote_age_min, 95)))
+                quote_age_p95_min=float(np.percentile(ch.quote_age_min, 95)), implied_rate_2w_3m=implied_rate(ch))
 
 
 def write_day(ch: pd.DataFrame, out_root: str, underlying: str, clock: Clock, day_manifest: dict,

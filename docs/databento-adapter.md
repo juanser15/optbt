@@ -67,6 +67,23 @@ L1 coverage verified in the journals: cbbo-1m + definition `raw_verified` from 2
 - Parity medians run 2.5–9.3 bps per day. IV coverage is 89–94%, lower in the holiday week. 95% of quotes are at most 0–6 minutes old.
 - Report: `databento-spy-dec2025-validation-v1.html`.
 
+## Rate source: FRED DTB3 vs the T-bill ETF proxy (December 2025)
+`rate: {source: series_file, units: tbill_discount, days: 91}` converts the discount rate to a continuous rate with $r=-\ln(1-d\,\tfrac{91}{360})/\tfrac{91}{365}$.
+
+| | T-bill ETF proxy | DTB3 |
+|---|---|---|
+| Rate level | 3.56–4.40% | 3.60–3.71% |
+| Day-to-day std | 33.5 bp | 2.4 bp |
+| Parity residual, daily median (mean) | 5.0 bps | 8.4 bps |
+
+The options imply a higher funding rate than T-bills:
+- by tenor: 4.23% at 2w–6w, 4.16% at 6w–3m, about 3.95% at 3m–1y and 3.79% at 1y–2y;
+- daily at 2w–3m: 3.9–4.5%, about 55 bp above DTB3 at short tenors.
+
+This is the known gap between box/financing rates and T-bills, not a pipeline error. The ETF proxy looked better only because its noise happened to sit near that level.
+
+Default: an official, point-in-time series (DTB3) prices the chain. Each day's manifest also records the parity-implied funding rate as QA (`implied_rate_2w_3m`); it is never used to price. Impact: 55 bp of carry is roughly ±0.2 vol points ATM at 30d, with opposite sign for calls and puts.
+
 ## Limitations log
 1. Long-dated forwards: the parity residual reaches −18 to −73 bps from 2027 onward. Causes: a short-tenor rate applied to 1–2y tenors, and flat dividend projection with no growth. Fix: an official rate curve (FRED, needs the user's connector) and a dividend growth model.
 2. Dec-2025 expiry: the parity residual is +12.7 bps. The market priced a larger dividend (1.993 paid) than the point-in-time forecast (1.966).
@@ -74,5 +91,5 @@ L1 coverage verified in the journals: cbbo-1m + definition `raw_verified` from 2
 4. Spot has no NBBO, so `spot_bid = spot_ask` = bar close.
 5. The rate proxy depends on the T-bill ETF's distributions, which are monthly and lumpy.
 6. There is no CBOE/L1 overlap (CBOE ends 2023-08, L1 starts 2025-12). Reconciliation against CBOE is only possible on L0 (2013–2021, trades OHLCV, no quotes). That step is still pending.
-7. The rate proxy is noisy day to day: 3.56–4.40% over December. An official T-bill series would fix it.
+7. The rate is DTB3 (official). Option-implied funding runs about 40–60 bp above it at short tenors; the parity-implied rate is recorded as QA.
 8. Statistics/open interest come from a later adapter. OHLCV-derived OI is not allowed.

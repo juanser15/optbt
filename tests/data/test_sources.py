@@ -222,3 +222,20 @@ def test_spot_carries_last_close_within_max_age(tmp_path):
     v = s.at(g)
     last = bars.close.iloc[-1]
     assert v.iloc[0] == last and v.iloc[1] == last and np.isnan(v.iloc[2])  # 16 min stale -> missing
+
+
+def test_series_file_tbill_discount_basis(tmp_path):
+    p = tmp_path / "dtb3.csv"
+    pd.DataFrame({"date": ["2025-12-05"], "value": [3.62]}).to_csv(p, index=False)
+    r = src.create("rate", {"source": "series_file", "path": str(p), "units": "tbill_discount", "days": 91})
+    price = 1 - 0.0362 * 91 / 360
+    assert r.rate(DAY) == pytest.approx(-np.log(price) / (91 / 365), abs=1e-15)
+    assert r.rate(DAY) > 0.0362  # discount basis understates the money yield
+
+
+def test_day_stats_reports_option_implied_rate():
+    spot, rate, divs = _std_inputs()
+    defs, q = _dbn_parquet().load(DAY)
+    ch = pl.build_chain(defs, q, spot, rate, divs, clock="all")
+    st = pl.day_stats(ch, defs)
+    assert 0.02 < st["implied_rate_2w_3m"] < 0.07  # QA only: funding rate implied by parity, never used to price

@@ -29,15 +29,18 @@ class ConstantRate:
 
 @register("rate", "series_file")
 class SeriesFile:
-    """Daily yield series (e.g. FRED DTB3 exported to CSV). units: 'percent' or 'decimal', annual simple yield;
-    converted to continuous with ln(1 + y)."""
+    """Daily yield series exported to CSV/Parquet (e.g. FRED DTB3).
+    units: 'percent' / 'decimal' = annual simple yield, continuous = ln(1 + y);
+           'tbill_discount' = T-bill discount rate in percent (FRED DTB*), continuous = -ln(1 - d*days/360)/(days/365)."""
 
     def __init__(self, path: str, date_col: str = "date", value_col: str = "value",
-                 units: Literal["percent", "decimal"] = "percent"):
+                 units: Literal["percent", "decimal", "tbill_discount"] = "percent", days: int = 91):
         df = pd.read_parquet(path) if str(path).endswith(".parquet") else pd.read_csv(path)
-        v = pd.to_numeric(df[value_col], errors="coerce") / (100.0 if units == "percent" else 1.0)
+        v = pd.to_numeric(df[value_col], errors="coerce") / (1.0 if units == "decimal" else 100.0)
+        self.units, self.days = units, int(days)
         self.s = pd.Series(v.values, index=pd.to_datetime(df[date_col])).dropna().sort_index()
-        self._desc = dict(source=self.source_name, path=str(path), sha256=file_sha256(str(path)), units=units)
+        self._desc = dict(source=self.source_name, path=str(path), sha256=file_sha256(str(path)), units=units,
+                          **({"days": self.days} if units == "tbill_discount" else {}))
 
     def _last(self, day) -> pd.Series:
         s = self.s[self.s.index < pd.Timestamp(day).normalize()]
@@ -46,7 +49,10 @@ class SeriesFile:
         return s
 
     def rate(self, day) -> float:
-        return float(np.log1p(self._last(day).iloc[-1]))
+        y = float(self._last(day).iloc[-1])
+        if self.units == "tbill_discount":
+            return float(-np.log(1.0 - y * self.days / 360.0) / (self.days / 365.0))
+        return float(np.log1p(y))
 
     def asof(self, day) -> pd.Timestamp:
         return self._last(day).index[-1]
