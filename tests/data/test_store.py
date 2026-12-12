@@ -89,3 +89,15 @@ def test_series_cache_write_is_atomic(store_root, tmp_path, monkeypatch):
     with pytest.raises(OSError):
         st.series("2016-01-15", "P", 186.0)
     assert not list(st.cache_root.glob("*.npz")) and not list(st.cache_root.glob("*.tmp*"))
+
+
+@pytest.mark.parametrize("expiry,expected", [
+    ("2026-06-18", True),    # Juneteenth falls on the third Friday: the monthly moves to Thursday
+    ("2027-06-17", True),    # Juneteenth on Saturday is observed Friday Jun 18 (third Friday) -> Thursday
+    ("2022-04-14", True),    # Good Friday on the third Friday
+    ("2026-05-14", False),   # an ordinary Thursday
+    ("2026-06-19", True), ("2015-12-18", True), ("2013-10-19", True),  # unchanged conventions
+])
+def test_is_monthly_holiday_thursday(expiry, expected):
+    from optbt.data.store import is_monthly
+    assert is_monthly(expiry) is expected

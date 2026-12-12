@@ -27,12 +27,38 @@ def chain_files(part: Path) -> list[str]:
     raise FileNotFoundError(f"no chain partitions under {part}")
 
 
+def _good_friday(y: int) -> pd.Timestamp:
+    a, b, c = y % 19, y // 100, y % 100
+    d, e = b // 4, b % 4
+    f = (b + 8) // 25
+    g = (b - f + 1) // 3
+    h = (19 * a + b - d - g + 15) % 30
+    i, k = c // 4, c % 4
+    l_ = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * l_) // 451
+    month, day = divmod(h + l_ - 7 * m + 114, 31)
+    return pd.Timestamp(y, month, day + 1) - pd.Timedelta(2, "D")
+
+
+def _friday_holiday(d: pd.Timestamp) -> bool:
+    """US exchange holidays that can fall on a third Friday: Good Friday, and Juneteenth (from 2022, observed on
+    Friday when June 19 is a Saturday)."""
+    if d == _good_friday(d.year):
+        return True
+    if d.year >= 2022 and d.month == 6:
+        j = pd.Timestamp(d.year, 6, 19)
+        return d == (j - pd.Timedelta(1, "D") if j.weekday() == 5 else j)
+    return False
+
+
 def is_monthly(expiry: str) -> bool:
-    """Standard monthly expiry: the third Friday of the month, or the Saturday after it (pre-2015 convention)."""
+    """Standard monthly expiry: the third Friday of the month, the Saturday after it (pre-2015 convention), or the
+    Thursday before it when that Friday is an exchange holiday (Good Friday, Juneteenth)."""
     d = pd.Timestamp(expiry)
     first = d.replace(day=1)
     third_fri = first + pd.Timedelta((4 - first.weekday()) % 7 + 14, "D")
-    return d == third_fri or d == third_fri + pd.Timedelta(1, "D")
+    return (d == third_fri or d == third_fri + pd.Timedelta(1, "D")
+            or (d == third_fri - pd.Timedelta(1, "D") and _friday_holiday(third_fri)))
 
 
 @dataclass
