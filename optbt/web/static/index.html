@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>optbt — options backtester</title>
+<script src="https://cdn.jsdelivr.net/npm/plotly.js-dist-min@2.35.2/plotly.min.js"></script>
+<style>
+:root{--ink:#1f2328;--muted:#5f6670;--line:#e3e6ea;--bg:#f6f7f9;--card:#fff;--acc:#257de0;--bad:#c9522b;--good:#00875a}
+*{box-sizing:border-box}
+body{margin:0;font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--ink);background:var(--bg);font-size:13px}
+header{display:flex;align-items:center;gap:14px;padding:12px 20px;background:var(--card);border-bottom:1px solid var(--line)}
+header h1{font-size:15px;margin:0;font-weight:650;letter-spacing:.2px}
+header .sub{color:var(--muted)}
+main{display:grid;grid-template-columns:400px minmax(0,1fr);gap:16px;padding:16px 20px;max-width:1500px;margin:0 auto}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px 16px}
+.card h2{font-size:12px;text-transform:uppercase;letter-spacing:.6px;color:var(--muted);margin:0 0 10px;font-weight:600}
+.sec{margin-bottom:14px}
+.sec h3{font-size:12px;margin:0 0 6px;font-weight:600}
+.row{display:flex;gap:8px;align-items:center;margin-bottom:6px;flex-wrap:wrap}
+label{color:var(--muted);font-size:12px}
+input,select{font:inherit;padding:5px 7px;border:1px solid #cfd4da;border-radius:5px;background:#fff;min-width:0}
+input:focus,select:focus{outline:2px solid #bcd6f5;border-color:var(--acc)}
+input[type=number]{width:78px}
+input.w{width:100%}
+.legs{width:100%;border-collapse:collapse;margin-bottom:6px}
+.legs td{padding:2px 3px}
+.legs select,.legs input{width:100%;padding:4px 4px}
+button{font:inherit;padding:6px 11px;border-radius:5px;border:1px solid #cfd4da;background:#fff;cursor:pointer}
+button:hover{background:#f0f3f6}
+button.primary{background:var(--acc);color:#fff;border-color:var(--acc);font-weight:600}
+button.primary:hover{background:#1d6cc4}
+button.x{padding:2px 7px;color:var(--muted)}
+button:disabled{opacity:.55;cursor:wait}
+.err{color:var(--bad);font-size:12px;min-height:16px;margin-top:6px;white-space:pre-wrap}
+.bad{border-color:var(--bad)!important;outline:1px solid var(--bad)}
+.kpis{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px;margin-bottom:12px}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px 12px}
+.kpi .l{color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.5px}
+.kpi .v{font-size:20px;font-weight:650;margin-top:2px;font-variant-numeric:tabular-nums}
+.kpi .n{color:var(--muted);font-size:11px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chart{height:310px}
+.chart.small{height:190px}
+table.runs{width:100%;table-layout:auto;border-collapse:collapse;font-variant-numeric:tabular-nums}
+table.runs th{text-align:right;font-weight:600;color:var(--muted);font-size:11px;padding:6px 8px;border-bottom:1px solid var(--line);cursor:pointer;white-space:nowrap}
+table.runs th:first-child,table.runs th:nth-child(2),table.runs td:nth-child(2){text-align:left}
+table.runs td{text-align:right;padding:6px 8px;border-bottom:1px solid #f0f2f4;white-space:nowrap}
+table.runs tr:hover td{background:#f8fafc}
+.sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.pill{display:inline-block;padding:1px 7px;border-radius:9px;background:#eef2f6;color:var(--muted);font-size:11px;margin-left:6px}
+.muted{color:var(--muted)}
+.ev{font-size:12px;color:var(--muted);margin:-4px 0 10px}
+.ev b{color:var(--ink);font-weight:600}
+.flex{display:flex;gap:8px;align-items:center;justify-content:space-between;margin-bottom:8px}
+</style>
+</head>
+<body>
+<header><h1>optbt</h1><span class="sub">options backtester · local</span><span class="sub" id="storesInfo"></span></header>
+<main>
+<section>
+<div class="card">
+  <h2>Strategy</h2>
+  <div class="sec row"><label>Preset</label><select id="preset" class="w" style="flex:1"></select></div>
+
+  <div class="sec"><h3>Data</h3>
+    <div class="row"><label style="width:40px">Store</label><select id="store" style="flex:1"></select></div>
+    <div class="row"><label style="width:40px">Clock</label><select id="clock" style="flex:1"></select></div>
+    <div class="row"><label>From</label><input type="date" id="start"><label>to</label><input type="date" id="end"></div>
+    <div class="row"><label title="Load only contracts up to this many days to expiry (needed for the 1m clock)">Max DTE to load</label><input type="number" id="maxdte" min="0" placeholder="all">
+      <label>Account</label><select id="mode"><option value="standalone">options + T-bills</option><option value="overlay">SPY + overlay</option></select></div>
+  </div>
+
+  <div class="sec"><h3>When</h3>
+    <div class="row"><label>Entry</label><select id="sched"><option value="monthly">monthly, 1st trading day 15:30</option><option value="daily">every day at</option></select><input id="stime" value="10:30" style="width:64px"></div>
+    <div class="row"><label>Expiry</label><select id="tenor"><option value="nearest_monthly">nearest monthly, min DTE</option><option value="nearest_expiry">nearest listed, min DTE</option><option value="target_dte">closest to DTE</option></select><input type="number" id="tval" value="28" min="0"></div>
+  </div>
+
+  <div class="sec"><h3>Legs <span class="muted" style="font-weight:400">· qty negative = short</span></h3>
+    <table class="legs"><tbody id="legs"></tbody></table>
+    <button id="addLeg">+ leg</button>
+  </div>
+
+  <div class="sec"><h3>Sizing, hedge, exits</h3>
+    <div class="row"><label>Contracts</label><input type="number" id="contracts" value="1" min="0.01" step="any"><label>Delta hedge</label><select id="hedge"><option value="none">none</option><option value="daily">daily</option></select></div>
+    <div class="row"><label>Settle at</label><select id="settle"><option value="snapshot">last snapshot</option><option value="close">official close</option></select></div>
+    <div class="row"><label title="Close and stay flat until the next entry when P&L reaches +TP×|entry| or −SL×|entry|">Exit: TP ×</label><input type="number" id="tp" step="any" placeholder="—"><label>SL ×</label><input type="number" id="sl" step="any" placeholder="—"></div>
+    <div class="row"><label>Costs: spread ×</label><input type="number" id="sf" value="0.25" step="0.05" min="0" max="1"><label>$/contract</label><input type="number" id="pc" value="0.65" step="0.05" min="0"></div>
+  </div>
+
+  <div class="row"><input id="name" class="w" placeholder="Run name" style="flex:1"><button class="primary" id="runBtn">Run</button></div>
+  <div class="err" id="err"></div>
+</div>
+</section>
+
+<section>
+  <div class="kpis" id="kpis"></div>
+  <div class="ev" id="ev"></div>
+  <div class="card" style="margin-bottom:12px">
+    <div class="flex"><h2 style="margin:0">Equity (growth of $1)</h2><label><input type="checkbox" id="logy"> log scale</label></div>
+    <div id="eq" class="chart"></div>
+    <h2 style="margin:10px 0 4px">Drawdown</h2>
+    <div id="dd" class="chart small"></div>
+  </div>
+  <div class="card" style="overflow-x:auto">
+    <div class="flex"><h2 style="margin:0">Runs <span class="pill" id="nruns">0</span></h2>
+      <div><button id="loadBtn" title="Load the first selected run into the form">Load into form</button>
+      <input id="rtitle" placeholder="Report title" style="width:180px"><button id="repBtn">Open report</button></div></div>
+    <table class="runs"><thead><tr><th></th><th data-k="name">Run</th><th data-k="mode">Account</th><th data-k="cagr">CAGR</th><th data-k="sharpe">Sharpe</th><th data-k="vol">Vol</th><th data-k="max_dd">Max DD</th><th data-k="worst_month">Worst mo.</th><th data-k="trades">Trades</th><th data-k="period">Period</th></tr></thead><tbody id="runs"></tbody></table>
+  </div>
+</section>
+</main>
+<script>
+const PAL=["#257de0","#f47230","#00b894","#f2a600","#ee7fac","#008a17","#6a4ce2","#ec4647"],BENCH="#3c4043";
+const $=id=>document.getElementById(id);
+const PRESETS={
+ "Overlay: long 40Δ body / short 15Δ wings, gamma neutral":{mode:"overlay",sched:"monthly",tenor:"nearest_monthly",tval:28,hedge:"none",settle:"snapshot",
+   legs:[["C","delta",0.40,1],["P","delta",-0.40,1],["C","delta",0.15,"gamma_neutral"],["P","delta",-0.15,"gamma_neutral"]]},
+ "Overlay: long 40Δ body / short 15Δ wings, cost neutral":{mode:"overlay",sched:"monthly",tenor:"nearest_monthly",tval:28,hedge:"none",settle:"snapshot",
+   legs:[["C","delta",0.40,1],["P","delta",-0.40,1],["C","delta",0.15,"zero_premium"],["P","delta",-0.15,"zero_premium"]]},
+ "0DTE iron condor 10Δ / 5Δ, 10:30 entry":{mode:"standalone",sched:"daily",stime:"10:30",tenor:"nearest_expiry",tval:0,hedge:"none",settle:"close",maxdte:0,clock:"1m",
+   legs:[["P","delta",-0.10,-1],["C","delta",0.10,-1],["P","delta",-0.05,1],["C","delta",0.05,1]]},
+ "Covered-call overlay: short 30Δ call":{mode:"overlay",sched:"monthly",tenor:"nearest_monthly",tval:28,hedge:"none",settle:"snapshot",legs:[["C","delta",0.30,-1]]},
+ "Collar overlay: long 25Δ put / short 25Δ call":{mode:"overlay",sched:"monthly",tenor:"nearest_monthly",tval:28,hedge:"none",settle:"snapshot",legs:[["P","delta",-0.25,1],["C","delta",0.25,-1]]},
+ "Short 25Δ strangle, delta hedged":{mode:"standalone",sched:"monthly",tenor:"nearest_monthly",tval:28,hedge:"daily",settle:"snapshot",legs:[["C","delta",0.25,-1],["P","delta",-0.25,-1]]},
+};
+let STORES=[],RUNS=[],SORT={k:null,dir:-1};
+const sel=new Set();
+
+function legRow(l){
+  const [t,by,v,q]=l||["C","delta",0.25,1];
+  const tr=document.createElement("tr");
+  const ratio=typeof q==="string";
+  tr.innerHTML=`<td style="width:48px"><select class="lt" title="call or put"><option>C</option><option>P</option></select></td>
+   <td style="width:62px"><select class="lby" title="pick the strike by"><option value="delta">Δ</option><option value="moneyness">K/S</option><option value="strike">K</option></select></td>
+   <td style="width:66px"><input class="lv" type="number" step="any" title="delta, K/S or strike"></td>
+   <td style="width:112px"><select class="lqk" title="quantity"><option value="n">qty</option><option value="zero_premium">cost-neutral</option><option value="gamma_neutral">γ-neutral</option></select></td>
+   <td style="width:52px"><input class="lq" type="number" step="any" title="contracts; negative = short"></td>
+   <td style="width:24px"><button class="x" title="remove">×</button></td>`;
+  tr.querySelector(".lt").value=t;tr.querySelector(".lby").value=by;tr.querySelector(".lv").value=v;
+  tr.querySelector(".lqk").value=ratio?q:"n";tr.querySelector(".lq").value=ratio?"":q;tr.querySelector(".lq").disabled=ratio;
+  tr.querySelector(".lqk").onchange=e=>{const r=e.target.value!=="n";const qi=tr.querySelector(".lq");qi.disabled=r;if(!r&&qi.value==="")qi.value=-1;};
+  tr.querySelector(".x").onclick=()=>tr.remove();
+  $("legs").appendChild(tr);
+}
+function applyPreset(p){
+  $("legs").innerHTML="";p.legs.forEach(legRow);
+  for(const k of ["mode","sched","stime","tenor","tval","hedge","settle"]) if(p[k]!==undefined)$(k).value=p[k];
+  $("maxdte").value=p.maxdte??"";$("tp").value="";$("sl").value="";
+  if(p.clock&&[...$("clock").options].some(o=>o.value===p.clock))$("clock").value=p.clock;
+  syncSched();
+}
+function syncSched(){$("stime").disabled=$("sched").value!=="daily"}
+function spec(){
+  const legs=[...$("legs").querySelectorAll("tr")].map(tr=>{const qk=tr.querySelector(".lqk").value;
+    return {type:tr.querySelector(".lt").value,by:tr.querySelector(".lby").value,value:tr.querySelector(".lv").value,
+            qty:qk==="n"?tr.querySelector(".lq").value:qk}});
+  const ten=$("tenor").value,tv=$("tval").value;
+  return {underlying:(currentClock()||{}).underlying||"SPY",
+    schedule:$("sched").value==="daily"?{kind:"daily",time:$("stime").value}:{kind:"monthly"},
+    tenor:ten==="target_dte"?{kind:ten,dte:tv}:{kind:ten,min_dte:tv},
+    legs,contracts:$("contracts").value,hedge:$("hedge").value,settle:$("settle").value,
+    exit:($("tp").value||$("sl").value)?{take_profit:$("tp").value,stop_loss:$("sl").value}:null,
+    costs:{spread_frac:$("sf").value,per_contract:$("pc").value}};
+}
+function currentStore(){return STORES.find(s=>s.name===$("store").value)}
+function currentClock(){const s=currentStore();return s&&s.clocks.find(c=>c.clock===$("clock").value)}
+function fillClocks(){
+  const s=currentStore();$("clock").innerHTML="";
+  (s?s.clocks:[]).forEach(c=>{const o=document.createElement("option");o.value=c.clock;o.textContent=`${c.clock} · ${c.first} → ${c.last}`;$("clock").appendChild(o)});
+  const p=$("clock").querySelector("option[value=daily]");if(p)$("clock").value="daily";
+}
+const pct=(x,d=1)=>x==null?"–":(x*100).toFixed(d)+"%",num=(x,d=2)=>x==null?"–":x.toFixed(d);
+function kpis(r){
+  if(!r){$("kpis").innerHTML="";$("ev").innerHTML="";return}
+  const m=r.metrics,b=r.benchmark,cells=[["CAGR",pct(m.cagr),pct(b.cagr)],["Sharpe",num(m.sharpe),num(b.sharpe)],["Volatility",pct(m.vol),pct(b.vol)],
+   ["Max drawdown",pct(m.max_dd),pct(b.max_dd)],["Worst month",pct(m.worst_month),pct(b.worst_month)],["Trades",m.trades.toLocaleString(),""]];
+  $("kpis").innerHTML=cells.map(([l,v,bv])=>`<div class="kpi"><div class="l">${l}</div><div class="v">${v}</div><div class="n">${bv?"SPY "+bv:esc(r.name)}</div></div>`).join("");
+  const ev=Object.entries(r.events||{}).map(([k,v])=>`${k} <b>${v}</b>`).join(" · ");
+  const short=m.years!=null&&m.years<0.25?` · <span style="color:var(--bad)">short sample (${Math.round(m.years*365)} days): annualized figures are not meaningful</span>`:"";
+  $("ev").innerHTML=`<b>${esc(r.name)}</b> · ${m.start} → ${m.end} · ${r.seconds??"–"} s`+(ev?` · ${ev}`:"")+short+
+    (r.violations&&r.violations.length?` · <span style="color:var(--bad)">violations: ${esc(r.violations.join("; "))}</span>`:"");
+}
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+function plot(){
+  const shown=RUNS.filter(r=>sel.has(r.id)&&r.series);
+  const L={margin:{l:52,r:14,t:8,b:28},hovermode:"x unified",paper_bgcolor:"#fff",plot_bgcolor:"#fff",font:{size:11,family:"Inter,system-ui"},
+    xaxis:{gridcolor:"#eef0f3",type:"date"},yaxis:{gridcolor:"#eef0f3",zerolinecolor:"#d0d5db"},legend:{orientation:"h",y:1.12,x:0},showlegend:true};
+  const eq=[],dd=[];
+  shown.forEach((r,i)=>{const c=PAL[RUNS.indexOf(r)%PAL.length];const s=r.series;
+    eq.push({x:s.dates,y:s.equity,name:r.name,line:{color:c,width:1.8},hovertemplate:"%{y:.3f}"});
+    dd.push({x:s.dates,y:s.drawdown.map(v=>v==null?null:v*100),name:r.name,line:{color:c,width:1.4},fill:"tozeroy",fillcolor:c+"14",hovertemplate:"%{y:.1f}%",showlegend:false});});
+  if(shown.length){const r=shown[0],s=r.series;
+    eq.push({x:s.dates,y:s.spy,name:"SPY",line:{color:BENCH,width:1.4,dash:"dot"},hovertemplate:"%{y:.3f}"});
+    let pk=-Infinity;dd.push({x:s.dates,y:s.spy.map(v=>{pk=Math.max(pk,v,1);return (v/pk-1)*100}),name:"SPY",line:{color:BENCH,width:1.2,dash:"dot"},hovertemplate:"%{y:.1f}%",showlegend:false});}
+  Plotly.react("eq",eq,{...L,yaxis:{...L.yaxis,type:$("logy").checked?"log":"linear"}},{displayModeBar:false,responsive:true});
+  Plotly.react("dd",dd,{...L,showlegend:false,yaxis:{...L.yaxis,ticksuffix:"%"}},{displayModeBar:false,responsive:true});
+}
+function table(){
+  const key=r=>{const m=r.metrics||{};return SORT.k==="name"?r.name:SORT.k==="mode"?r.mode:SORT.k==="period"?(m.start||""):m[SORT.k]};
+  const rows=[...RUNS];if(SORT.k)rows.sort((a,b)=>{const x=key(a),y=key(b);return (x>y?1:x<y?-1:0)*SORT.dir});
+  $("runs").innerHTML=rows.map(r=>{const m=r.metrics||{},c=PAL[RUNS.indexOf(r)%PAL.length];
+    if(r.error)return `<tr><td></td><td colspan="9">${esc(r.name)} <span class="muted">· ${esc(r.error)}</span></td></tr>`;
+    return `<tr><td><input type="checkbox" data-id="${r.id}" ${sel.has(r.id)?"checked":""}></td>
+     <td><span class="sw" style="background:${c}"></span>${esc(r.name)}<span class="pill">${esc(r.store)} · ${esc(r.clock)}</span></td>
+     <td>${r.mode==="overlay"?"SPY + overlay":"options + bills"}</td><td>${pct(m.cagr)}</td><td>${num(m.sharpe)}</td><td>${pct(m.vol)}</td>
+     <td>${pct(m.max_dd)}</td><td>${pct(m.worst_month)}</td><td>${(m.trades??0).toLocaleString()}</td><td class="muted">${m.start} → ${m.end}</td></tr>`}).join("");
+  $("nruns").textContent=RUNS.length;
+  $("runs").querySelectorAll("input[type=checkbox]").forEach(cb=>cb.onchange=()=>{cb.checked?sel.add(cb.dataset.id):sel.delete(cb.dataset.id);plot();
+    kpis(RUNS.find(r=>r.id===[...sel][sel.size-1]))});
+}
+async function refresh(focus){
+  RUNS=await (await fetch("/api/runs")).json();
+  if(focus){sel.clear();sel.add(focus)}  // a fresh run is shown alone; tick others to compare
+  [...sel].forEach(id=>{if(!RUNS.some(r=>r.id===id))sel.delete(id)});
+  table();plot();kpis(RUNS.find(r=>r.id===(focus||[...sel][sel.size-1])));
+}
+async function run(){
+  $("err").textContent="";document.querySelectorAll(".bad").forEach(e=>e.classList.remove("bad"));
+  const body={store:$("store").value,clock:$("clock").value,start:$("start").value||null,end:$("end").value||null,
+    max_dte:$("maxdte").value===""?null:$("maxdte").value,mode:$("mode").value,name:$("name").value||$("preset").value||"run",spec:spec()};
+  $("runBtn").disabled=true;$("runBtn").textContent="Running…";
+  try{const r=await fetch("/api/run",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+    const j=await r.json();
+    if(!r.ok){$("err").textContent=(j.field?j.field+": ":"")+(j.error||j.detail||r.statusText);markField(j.field);return}
+    await refresh(j.id);
+  }catch(e){$("err").textContent=String(e)}
+  finally{$("runBtn").disabled=false;$("runBtn").textContent="Run"}
+}
+function markField(f){
+  if(!f)return;const m=f.match(/^legs\[(\d+)\]\.(\w+)/);
+  if(m){const tr=$("legs").querySelectorAll("tr")[+m[1]];const cls={type:".lt",value:".lv",qty:".lq",by:".lby"}[m[2]];if(tr&&cls)tr.querySelector(cls).classList.add("bad");return}
+  const map={"schedule.time":"stime","tenor.min_dte":"tval","tenor.dte":"tval","hedge":"hedge","settle":"settle","contracts":"contracts",
+    "exit.take_profit":"tp","exit.stop_loss":"sl","costs.spread_frac":"sf","costs.per_contract":"pc","store":"store"};
+  if(map[f])$(map[f]).classList.add("bad");
+}
+function loadIntoForm(){
+  const r=RUNS.find(x=>x.id===[...sel][0]);if(!r||!r.spec)return;const s=r.spec;
+  $("legs").innerHTML="";s.legs.forEach(l=>legRow([l.type,l.by,l.value,l.qty]));
+  $("sched").value=s.schedule.kind;if(s.schedule.time)$("stime").value=s.schedule.time;
+  $("tenor").value=s.tenor.kind;$("tval").value=s.tenor.min_dte??s.tenor.dte;
+  $("contracts").value=s.contracts;$("hedge").value=s.hedge;$("settle").value=s.settle||"snapshot";
+  $("tp").value=s.exit?.take_profit??"";$("sl").value=s.exit?.stop_loss??"";
+  $("sf").value=s.costs?.spread_frac??0.25;$("pc").value=s.costs?.per_contract??0.65;
+  $("mode").value=r.mode||"standalone";$("name").value=r.name;syncSched();
+}
+async function report(){
+  const ids=[...sel];if(!ids.length){$("err").textContent="Select runs in the table first";return}
+  const r=await fetch("/api/report",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({ids,title:$("rtitle").value||"optbt report"})});
+  const j=await r.json();if(!r.ok){$("err").textContent=j.error||j.detail;return}
+  window.open(j.url,"_blank");
+}
+async function init(){
+  Object.keys(PRESETS).forEach(k=>{const o=document.createElement("option");o.value=k;o.textContent=k;$("preset").appendChild(o)});
+  const c=document.createElement("option");c.value="";c.textContent="(custom)";$("preset").prepend(c);
+  STORES=await (await fetch("/api/stores")).json();
+  STORES.forEach(s=>{const o=document.createElement("option");o.value=s.name;o.textContent=s.name;$("store").appendChild(o)});
+  $("storesInfo").textContent=`· ${STORES.length} store(s): ${STORES.map(s=>s.name).join(", ")}`;
+  fillClocks();
+  $("store").onchange=fillClocks;$("sched").onchange=syncSched;$("logy").onchange=plot;
+  $("preset").onchange=()=>{if(PRESETS[$("preset").value])applyPreset(PRESETS[$("preset").value]);$("name").value=$("preset").value};
+  $("addLeg").onclick=()=>legRow();$("runBtn").onclick=run;$("repBtn").onclick=report;$("loadBtn").onclick=loadIntoForm;
+  document.querySelectorAll("table.runs th[data-k]").forEach(th=>th.onclick=()=>{SORT.dir=SORT.k===th.dataset.k?-SORT.dir:-1;SORT.k=th.dataset.k;table()});
+  $("preset").value=Object.keys(PRESETS)[0];applyPreset(PRESETS[$("preset").value]);$("name").value=$("preset").value;
+  await refresh();
+  if(RUNS.length&&!sel.size){sel.add(RUNS[0].id);table();plot();kpis(RUNS[0])}
+}
+init();
+</script>
+</body>
+</html>

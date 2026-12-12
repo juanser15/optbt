@@ -134,6 +134,19 @@ def _cmd_ingest(a) -> int:
     return 0
 
 
+def _cmd_web(a) -> int:
+    from optbt.web.app import serve
+    stores = {}
+    for x in a.store:
+        name, _, path = x.partition("=")
+        if not path:
+            name, path = Path(x).name, x
+        stores[name] = path
+    print(f"optbt web on http://{a.host}:{a.port}  stores: {stores}")
+    serve(stores, a.runs, a.reports, host=a.host, port=a.port)
+    return 0
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="optbt")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -161,8 +174,14 @@ def main(argv=None) -> int:
     ig = sub.add_parser("ingest", help="build a chain store from any configured sources (YAML)")
     ig.add_argument("--config", help="YAML: underlying, out, clocks, days, chain/spot/rate/dividends")
     ig.add_argument("--list-sources", action="store_true", help="print the registered source names")
+    wb = sub.add_parser("web", help="local web front: build, run and compare strategies")
+    wb.add_argument("--store", action="append", required=True, help="NAME=PATH of a chain store (repeatable)")
+    wb.add_argument("--runs", default="runs/web")
+    wb.add_argument("--reports", default="reports/web")
+    wb.add_argument("--host", default="127.0.0.1")
+    wb.add_argument("--port", type=int, default=8765)
     a = p.parse_args(argv)
-    return {"run": _cmd_run, "qa": _cmd_qa, "report": _cmd_report, "ingest": _cmd_ingest}[a.cmd](a)
+    return {"run": _cmd_run, "qa": _cmd_qa, "report": _cmd_report, "ingest": _cmd_ingest, "web": _cmd_web}[a.cmd](a)
 
 
 if __name__ == "__main__":

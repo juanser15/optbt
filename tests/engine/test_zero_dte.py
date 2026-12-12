@@ -122,3 +122,8 @@ def test_exit_threshold_uses_entry_credit(root):
         assert not inside.loc[t] and inside.loc[:t].iloc[:-1].all()  # first minute the mark crosses the band
     else:
         assert inside.loc[:d.index[-2]].all()
+
+
+def test_exit_closes_count_as_trades(root):
+    from optbt.metrics.standard import TRADE_REASONS
+    assert "exit_close" in TRADE_REASONS

@@ -1,0 +1,258 @@
+"""Light local web front for optbt: build a strategy in a form, run it on any configured store, compare runs and
+open the full HTML report. Everything runs locally; nothing leaves the machine.
+
+python -m optbt.cli web --store cboe=store --store databento=/path/to/store_databento --port 8765
+"""
+from __future__ import annotations
+
+import json
+import re
+import threading
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from optbt.web.spec import SpecError, strategy_from_dict
+
+STATIC = Path(__file__).parent / "static"
+
+
+def _f(x):
+    """JSON-safe float"""
+    try:
+        x = float(x)
+    except (TypeError, ValueError):
+        return None
+    return x if np.isfinite(x) else None
+
+
+class Workspace:
+    """Configured stores, the store/market cache and the saved runs."""
+
+    def __init__(self, stores: dict[str, str], runs_dir: str, reports_dir: str):
+        self.stores = {k: str(v) for k, v in stores.items()}
+        self.runs_dir, self.reports_dir = Path(runs_dir), Path(reports_dir)
+        self.runs_dir.mkdir(parents=True, exist_ok=True)
+        self.reports_dir.mkdir(parents=True, exist_ok=True)
+        self._cache: dict[tuple, tuple] = {}
+        self._lock = threading.Lock()
+
+    # ---- stores -----------------------------------------------------------------------------------------------
+    def store_info(self) -> list[dict]:
+        from optbt.data.manifest import read_manifests
+        out = []
+        for name, root in self.stores.items():
+            clocks = []
+            for part in sorted(Path(root).glob("underlying=*/clock=*")):
+                man = read_manifests(part)
+                if not man:
+                    continue
+                und = part.parent.name.split("=", 1)[1]
+                clocks.append(dict(underlying=und, clock=part.name.split("=", 1)[1],
+                                   first=min(m["first_ts"] for m in man)[:10], last=max(m["last_ts"] for m in man)[:10],
+                                   rows=int(sum(m.get("rows", 0) for m in man))))
+            out.append(dict(name=name, root=root, clocks=clocks, has_market=(Path(root) / "market").exists()))
+        return out
+
+    def _load(self, store: str, clock: str, underlying: str, max_dte: int | None):
+        from optbt.data.market import MarketData
+        from optbt.data.store import ChainStore
+        if store not in self.stores:
+            raise SpecError("store", f"unknown store {store!r}; configured: {sorted(self.stores)}")
+        key = (store, clock, underlying, max_dte)
+        with self._lock:
+            if key not in self._cache:
+                root = self.stores[store]
+                st = ChainStore(root, clock=clock, underlying=underlying, max_dte=max_dte,
+                                cache_dir=str(Path(root) / f"cache_{clock}"))
+                mk = MarketData(root, clock=clock, underlying=underlying)
+                self._cache[key] = (st, mk)
+            return self._cache[key]
+
+    # ---- runs -------------------------------------------------------------------------------------------------
+    def _new_dir(self, name: str) -> Path:
+        slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:48] or "run"
+        v = 1
+        while (self.runs_dir / f"{slug}-v{v}").exists():
+            v += 1
+        return self.runs_dir / f"{slug}-v{v}"
+
+    def run(self, req: dict) -> dict:
+        from optbt.engine.checks import check_run
+        from optbt.engine.loop import run as run_strategy
+        from optbt.metrics.standard import benchmark, standard
+        spec = req.get("spec") or {}
+        strat = strategy_from_dict(spec)
+        mode = req.get("mode", "standalone")
+        if mode not in ("standalone", "overlay"):
+            raise SpecError("mode", "standalone or overlay")
+        md = req.get("max_dte")
+        md = None if md in (None, "") else int(md)
+        st, mk = self._load(req.get("store", ""), req.get("clock", "daily"), strat.underlying, md)
+        t0 = time.perf_counter()
+        res = run_strategy(strat, st, mk, start=req.get("start") or None, end=req.get("end") or None)
+        secs = time.perf_counter() - t0
+        r = res.daily.ret.groupby(res.daily.index.normalize()).sum()
+        spy, cash = benchmark(mk, r.index)
+        met = standard(r, spy, cash, res.ledger, hedge_shares=res.extra.get("hedge_shares"),
+                       stock_costs=float(res.daily.stk_cost.sum()))
+        met["violations"] = check_run(res)
+        out = self._new_dir(req.get("name") or "run")
+        out.mkdir(parents=True)
+        res.daily.to_parquet(out / "daily.parquet")
+        res.ledger.to_parquet(out / "ledger.parquet")
+        res.events.to_parquet(out / "events.parquet")
+        meta = dict(res.meta, qa=res.qa, spec=spec, request={k: v for k, v in req.items() if k != "spec"},
+                    created_at=datetime.now(timezone.utc).isoformat(timespec="seconds"), seconds=round(secs, 3),
+                    tag="posthoc")
+        (out / "meta.json").write_text(json.dumps(meta, indent=1, default=str))
+        (out / "metrics.json").write_text(json.dumps(met, indent=1, default=str))
+        return self.summary(out.name)
+
+    def _acct(self, d: Path):
+        from optbt.metrics.standard import benchmark
+        meta = json.loads((d / "meta.json").read_text())
+        req = meta.get("request", {})
+        _, mk = self._load(req.get("store"), req.get("clock", "daily"), meta.get("spec", {}).get("underlying", "SPY"),
+                           None if req.get("max_dte") in (None, "") else int(req["max_dte"]))
+        daily = pd.read_parquet(d / "daily.parquet")
+        r = daily.ret.groupby(daily.index.normalize()).sum()
+        spy, cash = benchmark(mk, r.index)
+        acct = (spy + r) if req.get("mode") == "overlay" else (cash + r)
+        return acct, spy, cash, meta
+
+    def summary(self, run_id: str) -> dict:
+        from optbt.metrics.core import drawdown, equity, summarize
+        d = self.runs_dir / run_id
+        if not (d / "daily.parquet").exists():
+            raise SpecError("run", f"unknown run {run_id!r}")
+        met = json.loads((d / "metrics.json").read_text())
+        acct, spy, cash, meta = self._acct(d)
+        trades = int(met.get("n_option_trades", 0)) + int(met.get("n_stock_trades", 0))
+        m = summarize(acct, cash, spy=spy, trades=trades)
+        ms = summarize(spy, cash, spy=spy, trades=1)
+        eq, es = equity(acct), equity(spy)
+        step = max(1, len(eq) // 600)  # keep every point when short (0DTE months), thin long histories
+        sel = eq.index[::step].union(eq.index[[-1]])
+        ev = pd.read_parquet(d / "events.parquet")
+        return dict(id=run_id, name=meta.get("request", {}).get("name") or run_id, mode=meta["request"].get("mode"),
+                    store=meta["request"].get("store"), clock=meta["request"].get("clock"),
+                    created_at=meta.get("created_at"), seconds=meta.get("seconds"), spec=meta.get("spec"),
+                    metrics={k: _f(m[k]) for k in ("cagr", "vol", "sharpe", "sortino", "max_dd", "calmar",
+                                                   "worst_month", "beta", "corr")} | {
+                        "trades": trades, "start": str(m["start"].date()), "end": str(m["end"].date()),
+                        "years": _f(m["years"])},
+                    benchmark={k: _f(ms[k]) for k in ("cagr", "vol", "sharpe", "max_dd", "worst_month")},
+                    violations=met.get("violations", []),
+                    events={str(k): int(v) for k, v in ev.kind.value_counts().items()} if len(ev) else {},
+                    series=dict(dates=[str(x.date()) for x in sel], equity=[_f(x) for x in eq.reindex(sel)],
+                                drawdown=[_f(x) for x in drawdown(eq).reindex(sel)],
+                                spy=[_f(x) for x in es.reindex(sel)]))
+
+    def list_runs(self) -> list[dict]:
+        out = []
+        for d in sorted(self.runs_dir.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True):
+            if (d / "metrics.json").exists() and (d / "meta.json").exists():
+                try:
+                    out.append(self.summary(d.name))
+                except Exception as e:  # a run whose store is no longer configured still lists, without numbers
+                    out.append(dict(id=d.name, name=d.name, error=str(e)))
+        return out
+
+    def ledger(self, run_id: str) -> list[dict]:
+        L = pd.read_parquet(self.runs_dir / run_id / "ledger.parquet")
+        L = L[L.reason != "hedge"] if "reason" in L else L
+        return json.loads(L.tail(2000).to_json(orient="records", date_format="iso"))
+
+    def report(self, ids: list[str], title: str) -> str:
+        from optbt.metrics.core import summarize
+        from optbt.report.html import render
+        from optbt.report.runs import Run
+        if not ids:
+            raise SpecError("ids", "select at least one run")
+        runs, spy_ref = [], None
+        for rid in ids:
+            d = self.runs_dir / rid
+            acct, spy, cash, meta = self._acct(d)
+            met = json.loads((d / "metrics.json").read_text())
+            trades = int(met.get("n_option_trades", 0)) + int(met.get("n_stock_trades", 0))
+            label = meta.get("request", {}).get("name") or rid
+            if meta.get("request", {}).get("mode") == "overlay":
+                label = f"{label} (SPY + overlay)"
+            runs.append(Run(label, acct, cash, trades, "posthoc", dict(config_hash=meta.get("config_hash"),
+                                                                       data_version=meta.get("data_version"))))
+            spy_ref = spy if spy_ref is None else spy_ref
+        runs.append(Run("SPY", spy_ref, runs[0].cash.reindex(spy_ref.index).fillna(0.0), 1, "benchmark",
+                        {"source": "external stock bars, total return"}))
+        ms = [(r.name, summarize(r.acct, r.cash, spy=spy_ref, trades=r.trades)) for r in runs]
+        best = max(ms[:-1], key=lambda x: x[1]["sharpe"])
+        conclusion = (f"{len(ids)} run(s) against SPY over {ms[0][1]['start'].date()} – {ms[0][1]['end'].date()}. "
+                      f"Highest Sharpe: {best[0]} at {best[1]['sharpe']:.2f} (SPY {ms[-1][1]['sharpe']:.2f}), "
+                      f"CAGR {best[1]['cagr']:.1%}, max drawdown {best[1]['max_dd']:.1%} "
+                      f"(SPY {ms[-1][1]['max_dd']:.1%}), {best[1]['trades']} trades. "
+                      "Generated from the web front; results are post-hoc unless the strategy was pre-registered.")
+        slug = re.sub(r"[^a-z0-9]+", "-", (title or "report").lower()).strip("-")[:48] or "report"
+        v = 1
+        while (self.reports_dir / f"{slug}-v{v}.html").exists():
+            v += 1
+        out = self.reports_dir / f"{slug}-v{v}.html"
+        render(runs, out, title or "optbt report", conclusion)
+        return out.name
+
+
+def create_app(ws: Workspace):
+    from fastapi import FastAPI, HTTPException
+    from fastapi.responses import FileResponse, JSONResponse
+    from fastapi.staticfiles import StaticFiles
+
+    app = FastAPI(title="optbt")
+
+    @app.exception_handler(SpecError)
+    async def _spec_err(_, e: SpecError):
+        return JSONResponse(status_code=400, content={"field": e.field, "error": e.msg})
+
+    @app.get("/")
+    def index():
+        return FileResponse(STATIC / "index.html")
+
+    @app.get("/api/stores")
+    def stores():
+        return ws.store_info()
+
+    @app.post("/api/run")
+    def run(req: dict):
+        try:
+            return ws.run(req)
+        except SpecError:
+            raise
+        except (ValueError, KeyError, NotImplementedError, FileNotFoundError) as e:
+            raise HTTPException(status_code=400, detail=str(e)) from None
+
+    @app.get("/api/runs")
+    def runs():
+        return ws.list_runs()
+
+    @app.get("/api/runs/{run_id}")
+    def one(run_id: str):
+        return ws.summary(run_id)
+
+    @app.get("/api/runs/{run_id}/ledger")
+    def ledger(run_id: str):
+        return ws.ledger(run_id)
+
+    @app.post("/api/report")
+    def report(req: dict):
+        name = ws.report(list(req.get("ids") or []), req.get("title") or "")
+        return {"url": f"/reports/{name}", "file": name}
+
+    app.mount("/reports", StaticFiles(directory=str(ws.reports_dir)), name="reports")
+    app.mount("/static", StaticFiles(directory=str(STATIC)), name="static")
+    return app
+
+
+def serve(stores: dict[str, str], runs_dir: str, reports_dir: str, host: str = "127.0.0.1", port: int = 8765):
+    import uvicorn
+    uvicorn.run(create_app(Workspace(stores, runs_dir, reports_dir)), host=host, port=port, log_level="warning")

@@ -10,7 +10,8 @@ requires-python = ">=3.11"
 dependencies = ["numpy", "pandas", "pyarrow", "duckdb", "numba", "scipy"]
 
 [project.optional-dependencies]
-test = ["pytest"]
+test = ["pytest", "httpx"]
+web = ["fastapi", "uvicorn"]
 
 [tool.setuptools.packages.find]
 include = ["optbt*"]
@@ -20,4 +21,4 @@ testpaths = ["tests"]
 addopts = "-ra"
 
 [tool.setuptools.package-data]
-optbt = ["report/template.html"]
+optbt = ["report/template.html", "web/static/*.html"]

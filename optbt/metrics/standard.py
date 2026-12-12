@@ -4,7 +4,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-TRADE_REASONS = ("open", "close", "restrike_open", "restrike_close")
+TRADE_REASONS = ("open", "close", "restrike_open", "restrike_close", "exit_close")
 
 
 def benchmark(market, days: pd.DatetimeIndex) -> tuple[pd.Series, pd.Series]:
