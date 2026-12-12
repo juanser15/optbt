@@ -48,8 +48,9 @@ class RollDates:
 @dataclass(frozen=True)
 class Leg:
     """One option leg, selected by exactly one of delta / moneyness (K/S) / strike.
-    qty: contracts (signed), or "zero_premium" = (premium of the 35-delta shorts) / (premium of the 10-delta longs),
-    or "gamma_neutral" = the long quantity that makes the book's vendor gamma 0 at entry (one such leg per book).
+    qty: contracts (signed), or "zero_premium" = one shared ratio for all such legs that makes the entry premium 0 at
+    mid (|premium of the numeric legs| / premium of the ratio legs, signed opposite to the numeric legs' net premium),
+    or "gamma_neutral" = one shared quantity for all such legs that makes the book's vendor gamma 0 at entry.
     gamma_match=True picks this leg's strike (out of the money: calls above spot, puts below) so that its vendor gamma
     times qty offsets the other legs' gamma as closely as the listed strikes allow (one such leg, numeric qty)."""
     type: str
@@ -70,7 +71,8 @@ class Leg:
 
 
 def check_gamma_neutral(legs) -> None:
-    """A gamma_neutral book has exactly one gamma_neutral leg, at least one numeric leg and no zero_premium leg; a
+    """A gamma_neutral book has one or more gamma_neutral legs (sharing one quantity), at least one numeric leg and no
+    zero_premium leg; a
     gamma_match book has one gamma_match leg with a numeric qty and at least one other leg."""
     gm = [l for l in legs if l.gamma_match]
     if gm and (len(gm) > 1 or isinstance(gm[0].qty, str) or len(legs) < 2):
@@ -78,9 +80,8 @@ def check_gamma_neutral(legs) -> None:
     gn = sum(l.qty == "gamma_neutral" for l in legs)
     if gn == 0:
         return
-    if gn > 1 or not any(not isinstance(l.qty, str) for l in legs) or any(l.qty == "zero_premium" for l in legs):
-        raise ValueError("a gamma_neutral book needs exactly one gamma_neutral leg, at least one numeric leg and no "
-                         "zero_premium leg")
+    if not any(not isinstance(l.qty, str) for l in legs) or any(l.qty == "zero_premium" for l in legs):
+        raise ValueError("a gamma_neutral book needs at least one numeric leg and no zero_premium leg")
 
 
 @dataclass(frozen=True)
