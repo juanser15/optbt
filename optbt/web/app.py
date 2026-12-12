@@ -203,7 +203,7 @@ class Workspace:
         return out.name
 
 
-def create_app(ws: Workspace):
+def create_app(ws: Workspace, data=None):
     from fastapi import FastAPI, HTTPException
     from fastapi.responses import FileResponse, JSONResponse
     from fastapi.staticfiles import StaticFiles
@@ -248,11 +248,32 @@ def create_app(ws: Workspace):
         name = ws.report(list(req.get("ids") or []), req.get("title") or "")
         return {"url": f"/reports/{name}", "file": name}
 
+    if data is not None:
+        @app.get("/api/data/status")
+        def data_status():
+            return data.status()
+
+        @app.post("/api/data/load")
+        def data_load(req: dict):
+            return data.start(req)
+
+        @app.get("/api/data/jobs/{jid}")
+        def data_job(jid: str):
+            try:
+                return data.job(jid)
+            except KeyError:
+                raise HTTPException(status_code=404, detail="unknown job") from None
+
     app.mount("/reports", StaticFiles(directory=str(ws.reports_dir)), name="reports")
     app.mount("/static", StaticFiles(directory=str(STATIC)), name="static")
     return app
 
 
-def serve(stores: dict[str, str], runs_dir: str, reports_dir: str, host: str = "127.0.0.1", port: int = 8765):
+def serve(stores: dict[str, str], runs_dir: str, reports_dir: str, host: str = "127.0.0.1", port: int = 8765,
+          data_dir: str | None = None):
     import uvicorn
-    uvicorn.run(create_app(Workspace(stores, runs_dir, reports_dir)), host=host, port=port, log_level="warning")
+
+    from optbt.web.data_jobs import DataLoader
+    ws = Workspace(stores, runs_dir, reports_dir)
+    dl = DataLoader(ws, data_dir) if data_dir else None
+    uvicorn.run(create_app(ws, dl), host=host, port=port, log_level="warning")

@@ -11,7 +11,7 @@ dependencies = ["numpy", "pandas", "pyarrow", "duckdb", "numba", "scipy"]
 
 [project.optional-dependencies]
 test = ["pytest", "httpx"]
-web = ["fastapi", "uvicorn"]
+web = ["fastapi", "uvicorn", "databento", "pyyaml"]
 
 [tool.setuptools.packages.find]
 include = ["optbt*"]

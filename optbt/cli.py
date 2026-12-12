@@ -137,13 +137,13 @@ def _cmd_ingest(a) -> int:
 def _cmd_web(a) -> int:
     from optbt.web.app import serve
     stores = {}
-    for x in a.store:
+    for x in a.store or []:
         name, _, path = x.partition("=")
         if not path:
             name, path = Path(x).name, x
         stores[name] = path
     print(f"optbt web on http://{a.host}:{a.port}  stores: {stores}")
-    serve(stores, a.runs, a.reports, host=a.host, port=a.port)
+    serve(stores, a.runs, a.reports, host=a.host, port=a.port, data_dir=a.data)
     return 0
 
 
@@ -175,7 +175,8 @@ def main(argv=None) -> int:
     ig.add_argument("--config", help="YAML: underlying, out, clocks, days, chain/spot/rate/dividends")
     ig.add_argument("--list-sources", action="store_true", help="print the registered source names")
     wb = sub.add_parser("web", help="local web front: build, run and compare strategies")
-    wb.add_argument("--store", action="append", required=True, help="NAME=PATH of a chain store (repeatable)")
+    wb.add_argument("--store", action="append", help="NAME=PATH of a chain store (repeatable)")
+    wb.add_argument("--data", help="folder for on-demand loads ('Cargar datos'); stores built there are listed")
     wb.add_argument("--runs", default="runs/web")
     wb.add_argument("--reports", default="reports/web")
     wb.add_argument("--host", default="127.0.0.1")

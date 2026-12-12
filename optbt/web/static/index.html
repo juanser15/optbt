@@ -58,6 +58,19 @@ table.runs tr:hover td{background:#f8fafc}
 <header><h1>optbt</h1><span class="sub">options backtester · local</span><span class="sub" id="storesInfo"></span></header>
 <main>
 <section>
+<div class="card" id="dataCard" style="margin-bottom:16px;display:none">
+  <h2>Load data</h2>
+  <div class="ev" id="dataSecrets"></div>
+  <div class="row"><label>Ticker</label><input id="dUnd" value="SPY" style="width:70px"></div>
+  <div class="row"><label>From</label><input type="date" id="dStart"><label>to</label><input type="date" id="dEnd"></div>
+  <div class="row"><label>Clocks</label>
+    <label><input type="checkbox" class="dclk" value="daily" checked> daily 15:30</label>
+    <label><input type="checkbox" class="dclk" value="all" checked> hourly</label>
+    <label><input type="checkbox" class="dclk" value="1m"> 1-minute</label></div>
+  <div class="row"><button class="primary" id="dBtn">Load</button><span class="muted" id="dState"></span></div>
+  <pre class="muted" id="dLog" style="max-height:140px;overflow:auto;font-size:11px;margin:6px 0 0;white-space:pre-wrap"></pre>
+  <div class="err" id="dErr"></div>
+</div>
 <div class="card">
   <h2>Strategy</h2>
   <div class="sec row"><label>Preset</label><select id="preset" class="w" style="flex:1"></select></div>
@@ -249,13 +262,40 @@ async function report(){
   const j=await r.json();if(!r.ok){$("err").textContent=j.error||j.detail;return}
   window.open(j.url,"_blank");
 }
+async function loadStores(pick){
+  STORES=await (await fetch("/api/stores")).json();$("store").innerHTML="";
+  STORES.forEach(s=>{const o=document.createElement("option");o.value=s.name;o.textContent=s.name;$("store").appendChild(o)});
+  if(pick)$("store").value=pick;
+  $("storesInfo").textContent=`· ${STORES.length} store(s)`+(STORES.length?`: ${STORES.map(s=>s.name).join(", ")}`:"");
+  fillClocks();
+}
+async function dataInit(){
+  const r=await fetch("/api/data/status");if(!r.ok)return;const s=await r.json();$("dataCard").style.display="";
+  const lab={meridium:"Meridium (Drive)",twelve_data:"Twelve Data",fred:"FRED"};
+  $("dataSecrets").innerHTML="Sources: "+Object.entries(s.secrets).map(([k,v])=>`<b>${lab[k]}</b> ${v?"✓":"— missing Secret"}`).join(" · ");
+  if(!STORES.length)$("dataSecrets").innerHTML+="<br>No store yet: load a date range to start.";
+  $("dBtn").onclick=dataLoad;
+}
+async function dataLoad(){
+  $("dErr").textContent="";$("dLog").textContent="";
+  const body={underlying:$("dUnd").value,start:$("dStart").value,end:$("dEnd").value,
+    clocks:[...document.querySelectorAll(".dclk:checked")].map(c=>c.value)};
+  const r=await fetch("/api/data/load",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+  const j=await r.json();if(!r.ok){$("dErr").textContent=(j.field?j.field+": ":"")+(j.error||j.detail);return}
+  $("dBtn").disabled=true;$("dState").textContent="loading "+j.name+"…";
+  for(;;){await new Promise(z=>setTimeout(z,1500));
+    const s=await (await fetch("/api/data/jobs/"+j.id)).json();
+    $("dLog").textContent=s.log.join("\n");$("dLog").scrollTop=1e9;
+    if(s.state==="running")continue;
+    $("dBtn").disabled=false;
+    if(s.state==="done"){$("dState").textContent=`ready: ${s.result.store} (${s.result.days.length} days)`;await loadStores(s.result.store)}
+    else{$("dState").textContent="";$("dErr").textContent=s.error}
+    break}
+}
 async function init(){
   Object.keys(PRESETS).forEach(k=>{const o=document.createElement("option");o.value=k;o.textContent=k;$("preset").appendChild(o)});
   const c=document.createElement("option");c.value="";c.textContent="(custom)";$("preset").prepend(c);
-  STORES=await (await fetch("/api/stores")).json();
-  STORES.forEach(s=>{const o=document.createElement("option");o.value=s.name;o.textContent=s.name;$("store").appendChild(o)});
-  $("storesInfo").textContent=`· ${STORES.length} store(s): ${STORES.map(s=>s.name).join(", ")}`;
-  fillClocks();
+  await loadStores();await dataInit();
   $("store").onchange=fillClocks;$("sched").onchange=syncSched;$("logy").onchange=plot;
   $("preset").onchange=()=>{if(PRESETS[$("preset").value])applyPreset(PRESETS[$("preset").value]);$("name").value=$("preset").value};
   $("addLeg").onclick=()=>legRow();$("runBtn").onclick=run;$("repBtn").onclick=report;$("loadBtn").onclick=loadIntoForm;

@@ -1,0 +1,13 @@
+run = "bash start.sh"
+modules = ["python-3.11"]
+
+[nix]
+channel = "stable-24_05"
+packages = ["rclone"]
+
+[[ports]]
+localPort = 8000
+externalPort = 80
+
+[deployment]
+run = ["bash", "start.sh"]
