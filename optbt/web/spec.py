@@ -72,13 +72,15 @@ def strategy_from_dict(d: dict) -> Strategy:
     sch = d.get("schedule") or {}
     if sch.get("kind") == "monthly":
         schedule = Monthly()
+    elif sch.get("kind") == "monthly_opex":
+        schedule = Monthly(day="opex")
     elif sch.get("kind") == "daily":
         tm = str(sch.get("time", ""))
         if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", tm):
             raise SpecError("schedule.time", "HH:MM")
         schedule = Daily(tm)
     else:
-        raise SpecError("schedule.kind", "monthly or daily")
+        raise SpecError("schedule.kind", "monthly, monthly_opex or daily")
     ten = d.get("tenor") or {}
     k = ten.get("kind")
     if k == "nearest_monthly":

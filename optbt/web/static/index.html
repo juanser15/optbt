@@ -84,7 +84,7 @@ table.runs tr:hover td{background:#f8fafc}
   </div>
 
   <div class="sec"><h3>When</h3>
-    <div class="row"><label>Entry</label><select id="sched"><option value="monthly">monthly, 1st trading day 15:30</option><option value="daily">every day at</option></select><input id="stime" value="10:30" style="width:64px"></div>
+    <div class="row"><label>Entry</label><select id="sched"><option value="monthly_opex">monthly, on opex 15:30</option><option value="monthly">monthly, 1st trading day 15:30</option><option value="daily">every day at</option></select><input id="stime" value="10:30" style="width:64px"></div>
     <div class="row"><label>Expiry</label><select id="tenor"><option value="nearest_monthly">nearest monthly, min DTE</option><option value="nearest_expiry">nearest listed, min DTE</option><option value="target_dte">closest to DTE</option></select><input type="number" id="tval" value="28" min="0"></div>
   </div>
 
@@ -126,9 +126,9 @@ table.runs tr:hover td{background:#f8fafc}
 const PAL=["#257de0","#f47230","#00b894","#f2a600","#ee7fac","#008a17","#6a4ce2","#ec4647"],BENCH="#3c4043";
 const $=id=>document.getElementById(id);
 const PRESETS={
- "Overlay: long 40Δ body / short 15Δ wings, gamma neutral":{mode:"overlay",sched:"monthly",tenor:"nearest_monthly",tval:28,hedge:"none",settle:"snapshot",
+ "Overlay: long 40Δ body / short 15Δ wings, gamma neutral":{mode:"overlay",sched:"monthly_opex",tenor:"nearest_monthly",tval:28,hedge:"none",settle:"snapshot",
    legs:[["C","delta",0.40,1],["P","delta",-0.40,1],["C","delta",0.15,"gamma_neutral"],["P","delta",-0.15,"gamma_neutral"]]},
- "Overlay: long 40Δ body / short 15Δ wings, cost neutral":{mode:"overlay",sched:"monthly",tenor:"nearest_monthly",tval:28,hedge:"none",settle:"snapshot",
+ "Overlay: long 40Δ body / short 15Δ wings, cost neutral":{mode:"overlay",sched:"monthly_opex",tenor:"nearest_monthly",tval:28,hedge:"none",settle:"snapshot",
    legs:[["C","delta",0.40,1],["P","delta",-0.40,1],["C","delta",0.15,"zero_premium"],["P","delta",-0.15,"zero_premium"]]},
  "0DTE iron condor 10Δ / 5Δ, 10:30 entry":{mode:"standalone",sched:"daily",stime:"10:30",tenor:"nearest_expiry",tval:0,hedge:"none",settle:"close",maxdte:0,clock:"1m",
    legs:[["P","delta",-0.10,-1],["C","delta",0.10,-1],["P","delta",-0.05,1],["C","delta",0.05,1]]},
@@ -169,7 +169,7 @@ function spec(){
             qty:qk==="n"?tr.querySelector(".lq").value:qk}});
   const ten=$("tenor").value,tv=$("tval").value;
   return {underlying:(currentClock()||{}).underlying||"SPY",
-    schedule:$("sched").value==="daily"?{kind:"daily",time:$("stime").value}:{kind:"monthly"},
+    schedule:$("sched").value==="daily"?{kind:"daily",time:$("stime").value}:{kind:$("sched").value},
     tenor:ten==="target_dte"?{kind:ten,dte:tv}:{kind:ten,min_dte:tv},
     legs,contracts:$("contracts").value,hedge:$("hedge").value,settle:$("settle").value,
     exit:($("tp").value||$("sl").value)?{take_profit:$("tp").value,stop_loss:$("sl").value}:null,

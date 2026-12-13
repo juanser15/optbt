@@ -20,8 +20,14 @@ from optbt.spec.rules import KeepIf, MinResetGap, NoResetBelowDTE
 # ---- schedules ------------------------------------------------------------------------------------------------
 @dataclass(frozen=True)
 class Monthly:
-    """Roll on the first trading snapshot of each month at `time` (last regular snapshot on half days)."""
-    day: Literal["first_trading"] = "first_trading"
+    """Roll once a month at the clock snapshot (last regular snapshot on half days) of
+    day='first_trading': the first trading day of the month, or
+    day='opex': the standard monthly expiry day (third Friday; the previous session when that Friday is a holiday)."""
+    day: Literal["first_trading", "opex"] = "first_trading"
+
+    def __post_init__(self):
+        if self.day not in ("first_trading", "opex"):
+            raise ValueError(f"Monthly.day must be 'first_trading' or 'opex', got {self.day!r}")
     time: str = "15:30"
 
 

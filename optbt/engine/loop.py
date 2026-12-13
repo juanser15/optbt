@@ -151,6 +151,16 @@ class _Run:
                 if moved:
                     self.event(k, "roll_moved", f"{d} -> {self.cal_days[k].date()}")
                 out.append((k, sch.expiries[j] if sch.expiries else None))
+        elif isinstance(sch, Monthly) and sch.day == "opex":
+            days = self.cal_days.unique()
+            for m in pd.period_range(days[0], days[-1], freq="M"):
+                first = m.to_timestamp()
+                fri = first + pd.Timedelta(days=(4 - first.weekday()) % 7 + 14)  # third Friday
+                k = int(np.searchsorted(days.values, np.datetime64(fri), "right")) - 1
+                if k < 0 or (fri - days[k]).days > 3:  # no session in the opex week up to Friday
+                    continue
+                kk = int(np.searchsorted(self.cal_days.values, days.values[k], "right")) - 1
+                out.append((kk, None))
         elif isinstance(sch, Monthly):
             ym = self.cal_days.to_period("M")
             for k in np.flatnonzero(np.r_[True, ym[1:] != ym[:-1]]):

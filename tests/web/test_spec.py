@@ -41,3 +41,9 @@ def test_errors_name_the_field(patch, field):
     with pytest.raises(SpecError) as e:
         strategy_from_dict(dict(BASE, **patch))
     assert e.value.field == field
+
+
+def test_monthly_opex_schedule():
+    from optbt.spec.strategy import Monthly
+    s = strategy_from_dict(dict(BASE, schedule={"kind": "monthly_opex"}))
+    assert s.schedule == Monthly(day="opex")
