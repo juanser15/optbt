@@ -94,6 +94,7 @@ def main(argv=None):
     p.add_argument("--store", default="store")
     p.add_argument("--und", default="SPY")
     p.add_argument("--out", required=True)
+    p.add_argument("--smiles", help="smile table from tools/smile_table.py: splits the vega bucket by smile move")
     a = p.parse_args(argv)
     run = Path(a.run)
     led = pd.read_parquet(run / "ledger.parquet")
@@ -103,6 +104,13 @@ def main(argv=None):
     contracts = {k for b in bk.values() for k in b}
     ch = chain_rows(a.store, a.und, contracts, sorted(set(days.year)))
     mk = MarketData(a.store, "daily", a.und)
+    SM, BETA = {}, None
+    if a.smiles:
+        from optbt.metrics.smile import constant_maturity, spot_vol_beta
+        tab = pd.read_parquet(a.smiles)
+        SM = {(t, e): (y, kp, ivp) for t, e, y, kp, ivp in zip(tab.ts, tab.expiry, tab.b, tab.kp, tab.ivp)}
+        cm = constant_maturity(tab, 30)
+        BETA = spot_vol_beta(cm.a, pd.Series([mk.spot(t) for t in cm.index], index=cm.index))
     ch = clean_spikes(ch, mk)
     rolls = set(led[led.reason == "open"].ts)
     rows, entry = [], []
@@ -162,6 +170,35 @@ def main(argv=None):
         rec["actual"] = float(np.nansum(act * qty))
         rec["residual"] = rec["actual"] - sum(rec[n] for n in BUCKETS)
         g = bs_greeks(S0, K, np.maximum(T0, 1e-6), s0, r, q, ty)
+        if a.smiles:
+            from optbt.metrics.smile import CURVE_PARTS as SMILE_PARTS, curve, split_dsigma_curve
+            vq = g["vega"] * qty
+            F0 = S0 * np.exp((r - q) * T0); F1 = S1 * np.exp((r - q) * T1)
+            k0, k1 = np.log(K / F0), np.log(K / F1)
+            parts = {n: np.zeros(len(k)) for n in SMILE_PARTS}
+            for i, x in enumerate(k):
+                if expired[i]:
+                    continue
+                p0, p1 = SM.get((t0, x[0])), SM.get((t1, x[0]))
+                ds = s1[i] - s0[i]
+                if p0 is None or p1 is None or not (p0[1][0] <= k0[i] <= p0[1][-1]) or not (p1[1][0] <= k1[i] <= p1[1][-1]):
+                    parts["outside"][i] = ds  # no smile quoted at this strike's moneyness on one of the two days
+                    continue
+                sp = split_dsigma_curve(np.array([ds]), k0[i:i + 1], k1[i:i + 1], curve(p0[1], p0[2]), curve(p1[1], p1[2]),
+                                        p0[0], p1[0])
+                for n in SMILE_PARTS[:-1]:
+                    parts[n][i] = sp[n][0]
+            for n in SMILE_PARTS:
+                rec["vega_" + n] = float(np.nansum(vq * parts[n]))
+            bt = float(BETA.get(t0, np.nan)) if BETA is not None else np.nan
+            bS = bt / S0 if np.isfinite(bt) else 0.0  # dsigma per $ of spot
+            dS = S1 - S0
+            rec["vega_spot"] = float(np.nansum(vq * np.where(expired, 0.0, bS * dS)))  # vol move implied by spot
+            rec["vega_surprise"] = rec["vega"] - rec["vega_spot"]
+            rec.update(beta=bt,
+                       book_dsh_eff=float(np.sum(qty * (g["delta"] + g["vega"] * bS))),
+                       book_gamma_eff_1pct=float(np.sum(qty * (g["gamma"] + 2 * bS * g["vanna"] + bS ** 2 * g["volga"])) * 0.01 * S0),
+                       book_skew_vega=float(np.sum(vq * k0)), book_curv_vega=float(np.sum(vq * k0 ** 2)))
         rec.update(book_delta_sh=float(np.sum(qty * g["delta"])),
                    book_gamma_sh_1pct=float(np.sum(qty * g["gamma"]) * 0.01 * S0),
                    book_vega_vpt=float(np.sum(qty * g["vega"]) * 0.01),
