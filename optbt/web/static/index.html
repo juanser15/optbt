@@ -130,6 +130,8 @@ const PRESETS={
    legs:[["C","delta",0.40,1],["P","delta",-0.40,1],["C","delta",0.15,"gamma_neutral"],["P","delta",-0.15,"gamma_neutral"]]},
  "Overlay: long 40Δ body / short 15Δ wings, cost neutral":{mode:"overlay",sched:"monthly_opex",tenor:"nearest_monthly",tval:28,hedge:"none",settle:"snapshot",
    legs:[["C","delta",0.40,1],["P","delta",-0.40,1],["C","delta",0.15,"zero_premium"],["P","delta",-0.15,"zero_premium"]]},
+ "Tail hedge overlay: put backspread short 25Δ / long 3× 5Δ":{mode:"overlay",sched:"monthly_opex",tenor:"nearest_monthly",tval:28,hedge:"none",settle:"snapshot",
+   legs:[["P","delta",-0.25,-1],["P","delta",-0.05,3]]},
  "0DTE iron condor 10Δ / 5Δ, 10:30 entry":{mode:"standalone",sched:"daily",stime:"10:30",tenor:"nearest_expiry",tval:0,hedge:"none",settle:"close",maxdte:0,clock:"1m",
    legs:[["P","delta",-0.10,-1],["C","delta",0.10,-1],["P","delta",-0.05,1],["C","delta",0.05,1]]},
  "Covered-call overlay: short 30Δ call":{mode:"overlay",sched:"monthly",tenor:"nearest_monthly",tval:28,hedge:"none",settle:"snapshot",legs:[["C","delta",0.30,-1]]},
