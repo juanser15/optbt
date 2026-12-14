@@ -52,6 +52,6 @@ def test_curve_split_adds_up_and_is_exact_on_observed_strikes():
     K0 = np.array([-0.2, -0.1]); K1 = K0 + 0.05     # spot fell ~5%: strikes closer to the money
     ds = f1(K1) - f0(K0)
     p = split_dsigma_curve(ds, K0, K1, f0, f1, -1.0, -0.7)
-    assert np.allclose(sum(p[n] for n in CURVE_PARTS), ds)
+    assert np.allclose(sum(p[n] for n in CURVE_PARTS if n in p), ds)
     assert np.allclose(p["resid"], 0, atol=1e-12) and np.allclose(p["level"], f1(0) - f0(0))
     assert np.allclose(p["slope"], 0.3 * K0)

@@ -1,0 +1,454 @@
+<header class="cover">
+  <div class="kicker">Practitioner note · equity volatility · v1 · research only, not investment advice</div>
+  <h1>Where hedge P&amp;L comes from</h1>
+  <div class="subtitle">A Greek-by-Greek and smile-by-smile attribution of grind-lower and tail hedges on SPY, with every formula derived</div>
+  <div class="meta">SPY listed options · CBOE end-of-day quotes at 15:30 ET · March 2012 – August 2023 · monthly opex roll, held to expiry · every number in the empirical sections is derived from these data by the method described here</div>
+</header>
+
+<nav class="toc">
+  <b>Contents</b>
+  <ol start="0">
+    <li><a href="#s0">Summary: what pays, and why</a></li>
+    <li><a href="#s1">Notation and units</a></li>
+    <li><a href="#s2">The Black–Scholes Greeks, derived</a></li>
+    <li><a href="#s3">From a Taylor expansion to an exact daily attribution</a></li>
+    <li><a href="#s4">One day, by hand: 21 → 24 February 2020</a></li>
+    <li><a href="#s5">How the smile moves, and how to split the vega P&amp;L</a></li>
+    <li><a href="#s6">Spot–vol beta, shadow delta and effective gamma</a></li>
+    <li><a href="#s7">The two structures</a></li>
+    <li><a href="#s8">Results, 2012–2023</a></li>
+    <li><a href="#s9">What the skew actually did: COVID vs 2022</a></li>
+    <li><a href="#s10">Desk takeaways</a></li>
+    <li><a href="#s11">Appendix: data, checks, limits, references</a></li>
+  </ol>
+</nav>
+
+<!-- ===================================================== 0 -->
+<section id="s0">
+<h2><span class="num">0</span>Summary: what pays, and why</h2>
+
+<p>Two SPY option overlays are studied, each rolled monthly on the standard expiry and held to expiry. Both are sized per 100 SPY shares of notional.</p>
+
+<ul>
+<li>The <b>grind-lower hedge</b> is long the 40Δ strangle (call and put) and short the 15Δ strangle. The wings are sold in the ratio that makes the book's gamma zero at entry, about 1.7 wings per body leg.</li>
+<li>The <b>tail hedge</b> is a put backspread. It is short a 25Δ put and long 5Δ puts, either 3 per short put or in the gamma-neutral ratio (about 4.5).</li>
+</ul>
+
+<p>Every daily P&amp;L is split exactly into delta, gamma, vega, vanna, volga and theta. The vega piece is then split further by how the smile moved: level, slope, shape, the strike sliding along the smile, and a strike-specific remainder.</p>
+
+<div class="cards">
+  <div class="card r"><div class="cl">COVID drop, 20 Feb → 23 Mar 2020, SPY −35%</div>
+  <div class="cv">Tail γ-neutral <b>+54.8%</b> · grind γ-neutral <b>−13.0%</b></div>
+  <div class="cs">Option P&amp;L, % of SPY notional. Tail: delta +40.0, gamma +13.6, vega +14.2, volga +2.5, vanna −1.5, theta −14.0.</div></div>
+  <div class="card"><div class="cl">2022 grind, 4 Jan → 12 Oct, SPY −25%</div>
+  <div class="cv">Tail γ-neutral <b>−14.1%</b> · grind γ-neutral <b>+2.7%</b></div>
+  <div class="cs">Tail: theta −11.6, delta −6.9. Grind: vega level +2.3, theta +1.2, gamma +0.8.</div></div>
+  <div class="card"><div class="cl">Full sample, SPY + overlay</div>
+  <div class="cv">Tail 0.5×: CAGR 14.1%, Sharpe 0.79, max DD −29.2%</div>
+  <div class="cs">SPY alone: 12.8%, 0.74, −33.7%. Grind γ-neutral: 12.6%, 0.71, −43.3%. Most of the tail gain is one event (§8).</div></div>
+</div>
+
+<div class="box result"><div class="bt">Answers to the three questions that motivated the note</div>
+<ol>
+<li><b>“Tail hedges pay through vanna.”</b> The mechanism is right; the bucket name is misleading. Both structures carry <i>negative</i> vanna at entry: −1.8 and −1.3 % delta per vol point for the tail γ-neutral and grind books (median). The spot×vol cross term alone is small over whole events. The vanna paid on 24 Feb 2020 (§4) was offset later in the crash, because the long puts went in the money and their vanna changed sign.
+<ul>
+<li>Vanna's real contribution comes once vol is tied to spot by the spot–vol beta \(\beta\). It turns into convexity: \(\Gamma_{\text{eff}}=\Gamma+2\tilde\beta\,\text{Vanna}+\tilde\beta^{2}\,\text{Volga}\) (§6).</li>
+<li>The tail γ-neutral book enters with \(\Gamma\approx 0\) but \(\Gamma_{\text{eff}}\approx +6.4\%\) delta per 1% SPY move. The grind book has \(\Gamma_{\text{eff}}\approx +0.7\) at entry, and it turns negative once SPY falls toward its short 15Δ put.</li>
+</ul></li>
+<li><b>“Tail hedges are long gamma, grind hedges short gamma.”</b> True only away from entry. At entry both are gamma-neutral by construction. After a fall of 6–10% the tail book is long 6–12% delta per 1%, while the grind book is short 5–9%.</li>
+<li><b>“Skew steepens in a crash and flattens in a grind.”</b> It depends on the coordinate.
+<ul>
+<li><b>Steepened, in vol points per unit of delta:</b> the 25Δ risk reversal rose from 5.5 to about 13 vol points in COVID, peaking above 30.</li>
+<li><b>Flattened, per unit of log-moneyness and relative to ATM:</b> the 30-day slope went from −1.08 to −0.55, and slope/ATM from −8.2 to −0.9.</li>
+<li><b>What the hedge feels:</b> it holds fixed strikes, and those respond to the log-moneyness slope. That is why the slope bucket of the tail book was <i>slightly negative</i> in the COVID drop (−1.3%). Most of its vega gain was the ATM level (+12.4%), partly given back by the strikes rolling toward the money (−4.6%).</li>
+<li><b>2022:</b> skew flattened in every coordinate, as you expect, and the spot–vol beta weakened from −1.95 to −0.69 vol points per 1%.</li>
+</ul></li>
+</ol>
+</div>
+</section>
+
+<!-- ===================================================== 1 -->
+<section id="s1">
+<h2><span class="num">1</span>Notation and units</h2>
+<p>All quantities are per option on one share unless stated. A listed contract is 100 shares. A <i>book</i> is a set of legs \(i\) with signed quantities \(n_i\) in contracts: positive is long, negative is short. Its value is \(\Pi=\sum_i 100\,n_i\,V_i\).</p>
+<table class="sym">
+<tr><th>Symbol</th><th>Meaning</th><th>Unit / convention</th></tr>
+<tr><td>\(S_t\)</td><td>SPY price at the 15:30 ET snapshot of day \(t\)</td><td>$ per share</td></tr>
+<tr><td>\(K,\;T,\;\tau\)</td><td>strike, expiry (16:00 ET on expiry day), time to expiry \(\tau=T-t\)</td><td>$, date, years (calendar/365)</td></tr>
+<tr><td>\(r,\;q\)</td><td>risk-free rate (3-month T-bill, continuous), dividend yield (projected from ex-dates)</td><td>per year, continuous</td></tr>
+<tr><td>\(F=S\,e^{(r-q)\tau}\)</td><td>forward to the option's expiry</td><td>$</td></tr>
+<tr><td>\(k=\ln(K/F)\)</td><td>log-forward-moneyness; \(k\lt 0\) is a put-side (downside) strike</td><td>dimensionless</td></tr>
+<tr><td>\(\sigma_i\)</td><td>implied vol of leg \(i\), from its mid price</td><td>decimal; 1 vol point = 0.01</td></tr>
+<tr><td>\(V(S,\sigma,\tau)\)</td><td>Black–Scholes–Merton value</td><td>$ per share</td></tr>
+<tr><td>\(\Delta,\Gamma\)</td><td>\(\partial V/\partial S,\ \partial^2V/\partial S^2\)</td><td>shares; shares per $</td></tr>
+<tr><td>\(\mathcal V,\ \text{Vanna},\ \text{Volga}\)</td><td>\(\partial V/\partial\sigma,\ \partial^2V/\partial S\partial\sigma,\ \partial^2V/\partial\sigma^2\)</td><td>$ per 1.00 of vol; shares per 1.00 of vol; $ per (1.00 vol)²</td></tr>
+<tr><td>\(\Theta\)</td><td>\(\partial V/\partial t\) at fixed \(S,\sigma\)</td><td>$ per calendar day</td></tr>
+<tr><td>\(\varphi,\ \Phi\)</td><td>standard normal density and distribution function</td><td></td></tr>
+</table>
+<div class="box note"><div class="bt">Reporting units used in the charts</div>
+Exposures are normalised by the notional of 100 shares, so a book delta of 5 shares is <b>5% delta</b>. Gamma is reported as the change in % delta for a 1% SPY move: \(\Gamma\cdot S\cdot 0.01\) shares. Vanna is the change in % delta for +1 vol point: \(\text{Vanna}\times 0.01\) shares. Vega and volga are in <b>bp of notional</b>, for 1 vol point and 1 vol point squared. P&amp;L is in % of notional \(=100\,S\).
+</div>
+</section>
+
+<!-- ===================================================== 2 -->
+<section id="s2">
+<h2><span class="num">2</span>The Black–Scholes Greeks, derived</h2>
+<p>Every bucket in the attribution is built from these functions, so they are derived once, carefully. Under Black–Scholes–Merton with continuous dividend yield, a European option is priced as:</p>
+\[
+C=S e^{-q\tau}\Phi(d_1)-K e^{-r\tau}\Phi(d_2),\qquad
+P=K e^{-r\tau}\Phi(-d_2)-S e^{-q\tau}\Phi(-d_1),
+\]
+\[
+d_1=\frac{\ln(S/K)+(r-q+\tfrac12\sigma^2)\tau}{\sigma\sqrt\tau}=\frac{-k}{\sigma\sqrt\tau}+\tfrac12\sigma\sqrt\tau,\qquad d_2=d_1-\sigma\sqrt\tau .
+\]
+<p>One identity removes most of the algebra. Since \(\varphi(x)=e^{-x^2/2}/\sqrt{2\pi}\) and \(d_2^2=d_1^2-2d_1\sigma\sqrt\tau+\sigma^2\tau\),</p>
+\[
+K e^{-r\tau}\varphi(d_2)=S e^{-q\tau}\varphi(d_1)\qquad(\ast)
+\]
+<p>because \(d_1\sigma\sqrt\tau-\tfrac12\sigma^2\tau=\ln(S/K)+(r-q)\tau\). Differentiating \(C\) in \(S\), the terms in \(\partial d_1/\partial S\) and \(\partial d_2/\partial S\) cancel by \((\ast)\), since both derivatives equal \(1/(S\sigma\sqrt\tau)\). That gives the first line below; the rest follow the same way.</p>
+\[
+\begin{aligned}
+\Delta_C&=e^{-q\tau}\Phi(d_1), \qquad \Delta_P=-e^{-q\tau}\Phi(-d_1)=\Delta_C-e^{-q\tau},\\[2pt]
+\Gamma&=\frac{\partial\Delta}{\partial S}=e^{-q\tau}\varphi(d_1)\frac{\partial d_1}{\partial S}=\frac{e^{-q\tau}\varphi(d_1)}{S\sigma\sqrt\tau}\quad(\text{same for calls and puts}),\\[2pt]
+\mathcal V&=\frac{\partial V}{\partial\sigma}=S e^{-q\tau}\varphi(d_1)\frac{\partial d_1}{\partial\sigma}-Ke^{-r\tau}\varphi(d_2)\frac{\partial d_2}{\partial\sigma}=S e^{-q\tau}\varphi(d_1)\sqrt\tau .
+\end{aligned}
+\]
+<p>The last step uses \((\ast)\) and \(\partial d_1/\partial\sigma-\partial d_2/\partial\sigma=\sqrt\tau\). For the second-order cross and vol Greeks we need \(\partial d_1/\partial\sigma=-d_2/\sigma\) and \(\varphi'(x)=-x\varphi(x)\):</p>
+\[
+\begin{aligned}
+\text{Vanna}&=\frac{\partial \Delta}{\partial\sigma}=e^{-q\tau}\varphi(d_1)\,\frac{\partial d_1}{\partial\sigma}=-\,e^{-q\tau}\varphi(d_1)\,\frac{d_2}{\sigma}=-\frac{\mathcal V}{S\sigma\sqrt\tau}\,d_2,\\[2pt]
+\text{Volga}&=\frac{\partial\mathcal V}{\partial\sigma}=S e^{-q\tau}\sqrt\tau\,\varphi'(d_1)\frac{\partial d_1}{\partial\sigma}=\mathcal V\,\frac{d_1 d_2}{\sigma},\\[2pt]
+\Theta&=-\frac{S e^{-q\tau}\varphi(d_1)\sigma}{2\sqrt\tau}\mp rKe^{-r\tau}\Phi(\pm d_2)\pm qSe^{-q\tau}\Phi(\pm d_1)\quad(\text{upper sign call, per year; }\div 365\text{ per day}).
+\end{aligned}
+\]
+
+<div class="box def"><div class="bt">Sign rules a desk uses every day</div>
+<p>Write \(d_2=\big(-k-\tfrac12\sigma^2\tau\big)/(\sigma\sqrt\tau)\). Ignoring the small \(\tfrac12\sigma^2\tau\), \(d_2\) has the sign of \(-k\).</p>
+<ul>
+<li><b>OTM put</b> (\(K\lt F,\ k\lt 0\)): \(d_2\gt 0\), so <b>Vanna \(\lt 0\)</b>. When vol rises, the put's delta becomes more negative: it behaves more like a short position in the underlying.</li>
+<li><b>OTM call</b> (\(K\gt F\)): \(d_2\lt 0\), so <b>Vanna \(\gt 0\)</b>.</li>
+<li><b>Volga</b> \(=\mathcal V d_1d_2/\sigma\) is positive when \(d_1,d_2\) have the same sign, which is both wings. It is negative only in the narrow band \(|k|\lt\tfrac12\sigma^2\tau\) around the forward. Owning wings means owning volga.</li>
+<li>An ITM put has \(k\gt 0\) and positive vanna. This is the sign flip that changes a long-put book's vanna once spot falls <i>through</i> the strike.</li>
+</ul>
+</div>
+<figure><div id="fig-greeks" class="plot"></div>
+<figcaption><b>Figure 1.</b> Book Greeks against spot, 30 days to expiry, strikes fixed at entry (S = 100), on a stylised smile \(\sigma(k)=0.16-0.7k+2k^2\). Use the selector to switch Greek. Strikes and ratios are chosen the same way as in the backtest (§7).</figcaption>
+<div class="seg" id="sel-greek"></div></figure>
+</section>
+
+<!-- ===================================================== 3 -->
+<section id="s3">
+<h2><span class="num">3</span>From a Taylor expansion to an exact daily attribution</h2>
+<h3>3.1 The second-order expansion</h3>
+<p>Between two snapshots \(t_0\) and \(t_1\), with \(\delta S=S_1-S_0\), \(\delta\sigma=\sigma_1-\sigma_0\) (the leg's own implied vol) and \(\delta t=t_1-t_0\), expand \(V(S,\sigma,t)\) around \((S_0,\sigma_0,t_0)\):</p>
+\[
+\delta V=\underbrace{\Delta\,\delta S}_{\text{delta}}+\underbrace{\tfrac12\Gamma\,\delta S^2}_{\text{gamma}}+\underbrace{\mathcal V\,\delta\sigma}_{\text{vega}}+\underbrace{\text{Vanna}\,\delta S\,\delta\sigma}_{\text{vanna}}+\underbrace{\tfrac12\text{Volga}\,\delta\sigma^2}_{\text{volga}}+\underbrace{\Theta\,\delta t}_{\text{theta}}+R_3 .
+\]
+<p>\(R_3\) holds every third- and higher-order term (for example \(\tfrac16\,\partial^3V/\partial S^3\,\delta S^3\)) and the cross terms with time. The cross terms with time include charm, \(\partial\Delta/\partial t\), and veta, \(\partial\mathcal V/\partial t\).</p>
+<p>The Black–Scholes PDE ties theta to gamma. At \(\sigma\) constant, \(\Theta=-\tfrac12\sigma^2S^2\Gamma+(r-q)\text{-terms}\). So a delta-hedged option earns \(\tfrac12\Gamma S^2\big[(\delta S/S)^2-\sigma^2\delta t\big]\): it makes money when the squared return exceeds the variance it was priced at. That is the "break-even move" every vol trader carries in their head.</p>
+
+<div class="box warn"><div class="bt">Why the Taylor version fails exactly when it matters</div>
+<p>Three things go wrong in a crash or near expiry.</p>
+<ul>
+<li><b>The moves are too big.</b> On 24 Feb 2020 SPY fell 2.7% and the 294 put's IV rose 4.1 vol points. The Taylor vanna term for that leg is 0.213; the exact cross effect is 0.246, 16% larger. For the 321 put the error runs the other way: Taylor overstates it by 70% (0.298 vs 0.175, §4).</li>
+<li><b>Gamma explodes as \(\tau\to0\).</b> \(\Gamma\propto 1/(\sigma\sqrt\tau)\), so the expansion breaks down in the last days before expiry. Our hold-to-expiry books spend every month there.</li>
+<li><b>Theta is the wrong number on big days.</b> Taylor uses \(\Theta(S_0,\sigma_0)\). On a day when vol jumped, the option decays at the new, higher vol.</li>
+</ul>
+</div>
+
+<h3>3.2 The exact revaluation waterfall</h3>
+<p>Replace each Taylor term by a difference of full Black–Scholes values. Write \(V_{ab}=V(S_a,\sigma_b,\tau_0)\) for \(a,b\in\{0,1\}\), and \(V^{\,1}_{11}=V(S_1,\sigma_1,\tau_1)\). At expiry \(V(\cdot,\cdot,0)\) is the intrinsic value. Define:</p>
+\[
+\begin{aligned}
+\text{delta}&=\Delta_0\,\delta S, &\qquad \text{vega}&=\mathcal V_0\,\delta\sigma,\\
+\text{gamma}&=V_{10}-V_{00}-\Delta_0\,\delta S, &\qquad \text{volga}&=V_{01}-V_{00}-\mathcal V_0\,\delta\sigma,\\
+\text{vanna}&=V_{11}-V_{10}-V_{01}+V_{00}, &\qquad \text{theta}&=V^{\,1}_{11}-V_{11}.
+\end{aligned}
+\]
+<div class="box def"><div class="bt">Additivity, proved by telescoping</div>
+\[
+\begin{aligned}
+\text{delta}+\text{gamma}&=V_{10}-V_{00},\qquad \text{vega}+\text{volga}=V_{01}-V_{00},\\
+(\text{delta}+\text{gamma})+(\text{vega}+\text{volga})+\text{vanna}&=V_{11}-V_{00},\\
+\text{all six}&=V^{\,1}_{11}-V_{00}.
+\end{aligned}
+\]
+<p>So the six buckets add up exactly to the model's revaluation. Only one term is left: \(\text{residual}=\big(\text{mid}_1-\text{mid}_0\big)-\big(V^{\,1}_{11}-V_{00}\big)\). It is zero when \(\sigma_0,\sigma_1\) are implied from the mids. It is non-zero only when a quote carries no usable vol (§11), or when rates and dividends changed overnight.</p>
+</div>
+<p><b>Link to Taylor.</b> For small moves each bucket converges to its Taylor term. Gamma \(=\tfrac12\Gamma\delta S^2+\tfrac16 V_{SSS}\delta S^3+\dots\). Vanna \(=V_{S\sigma}\delta S\delta\sigma+\tfrac12V_{SS\sigma}\delta S^2\delta\sigma+\tfrac12V_{S\sigma\sigma}\delta S\delta\sigma^2+\dots\). So the gamma bucket holds all pure spot convexity (speed included). The vanna bucket holds the full spot×vol interaction, including the third-order zomma \(V_{SS\sigma}\) and \(V_{S\sigma\sigma}\) terms. Theta, evaluated at the <i>new</i> spot and vol, holds the time decay plus charm and veta.</p>
+<p><b>Order.</b> A waterfall depends on the order of steps. This one moves spot and vol together, symmetrically, inside vanna, and moves time last. Moving time first would value decay at the old spot and vol, and shift part of the crash P&amp;L from theta into the other buckets. The order is a convention; it is stated here and fixed throughout.</p>
+<p><b>Daily re-basing.</b> The Greeks are recomputed every day. If vanna made a book shorter delta on Monday, that new delta earns P&amp;L on Tuesday in the <b>delta</b> bucket. Multi-day sums therefore show the <i>consequences</i> of vanna, gamma and charm partly as delta. This is why the COVID tail P&amp;L is mostly "delta".</p>
+</section>
+
+<!-- ===================================================== 4 -->
+<section id="s4">
+<h2><span class="num">4</span>One day, by hand: 21 → 24 February 2020</h2>
+<p>The tail γ-neutral book opened on Friday 21 Feb at 15:30, with SPY at 332.985. It is short 1 put struck at 321 and long 4.4146 puts struck at 294, both expiring 20 Mar. By Monday 15:30 SPY was 324.03: \(\delta S=-8.955\), or −2.69%. Three calendar days passed. The inputs, all from the CBOE quotes and the rate and dividend series, are below.</p>
+<table class="num">
+<tr><th></th><th>Short 321 P (n = −1)</th><th>Long 294 P (n = +4.4146)</th></tr>
+<tr><td>bid / ask Fri → Mon</td><td>2.70 / 2.71 → 6.35 / 6.38</td><td>0.52 / 0.53 → 1.53 / 1.55</td></tr>
+<tr><td>mid Fri → Mon</td><td>2.705 → 6.365</td><td>0.525 → 1.540</td></tr>
+<tr><td>\(\tau_0\to\tau_1\) (years)</td><td>0.07677 → 0.06855</td><td>same</td></tr>
+<tr><td>\(r,\ q\) on Fri</td><td>1.518%, 1.685%</td><td>same</td></tr>
+<tr><td>\(F_0\to F_1\) (both with Friday's \(r,q\))</td><td>332.942 → 323.993</td><td>same</td></tr>
+<tr><td>\(k_0\to k_1=\ln(K/F)\)</td><td>−0.0365 → −0.0093</td><td>−0.1244 → −0.0971</td></tr>
+<tr><td>\(\sigma_0\to\sigma_1\) (implied from mid)</td><td>19.782% → 23.069% (+3.287 vp)</td><td>27.641% → 31.787% (+4.146 vp)</td></tr>
+<tr><td>\(\Delta_0,\ \Gamma_0\)</td><td>−0.24357, 0.01716</td><td>−0.04815, 0.00392</td></tr>
+<tr><td>\(\mathcal V_0\), Vanna\(_0\), Volga\(_0\)</td><td>28.895, −1.0118, 64.770</td><td>9.230, −0.5740, 88.041</td></tr>
+</table>
+<p>The five revaluations per leg, in $ per share:</p>
+<table class="num">
+<tr><th></th><th>\(V_{00}\)</th><th>\(V_{10}\)</th><th>\(V_{01}\)</th><th>\(V_{11}\)</th><th>\(V^{1}_{11}\)</th></tr>
+<tr><td>321 P</td><td>2.7050</td><td>5.6504</td><td>3.6855</td><td>6.8061</td><td>6.3580</td></tr>
+<tr><td>294 P</td><td>0.5250</td><td>1.1490</td><td>0.9814</td><td>1.8515</td><td>1.5382</td></tr>
+</table>
+<p>Apply the definitions of §3.2 to the 294 put:</p>
+\[
+\begin{aligned}
+\text{delta}&=(-0.04815)(-8.955)=+0.4311,\\
+\text{gamma}&=1.1490-0.5250-0.4311=+0.1928\quad(\text{Taylor: }\tfrac12\,0.00392\cdot 8.955^2=0.1572),\\
+\text{vega}&=9.230\times0.04146=+0.3827,\\
+\text{volga}&=0.9814-0.5250-0.3827=+0.0737\quad(\text{Taylor: }\tfrac12\,88.04\cdot0.04146^2=0.0757),\\
+\text{vanna}&=1.8515-1.1490-0.9814+0.5250=+0.2462\quad(\text{Taylor: }(-0.5740)(-8.955)(0.04146)=0.2131),\\
+\text{theta}&=1.5382-1.8515=-0.3134\quad(\text{Taylor: }3\times(-0.04558)=-0.1367).
+\end{aligned}
+\]
+<p>The sum is +1.0132 against an actual mid change of +1.0150. Doing the same for the 321 put gives delta +2.1812, gamma +0.7642, vega +0.9499, volga +0.0306, vanna +0.1752 (Taylor 0.2978) and theta −0.4480. Multiply each leg by \(100\,n_i\) and add:</p>
+<figure><div id="fig-worked" class="plot short"></div>
+<figcaption><b>Figure 2.</b> The book's P&amp;L on 24 Feb 2020 by bucket, $ per 100 SPY shares (notional $33,299): delta −27.8, gamma +8.7, vega +74.0, vanna +91.2, volga +29.5, theta −93.5. Model total +82.0; actual +82.1, so the residual is +0.1. On this day vanna was the largest positive bucket.</figcaption></figure>
+<div class="box note"><div class="bt">What this one day teaches</div>
+<ul>
+<li><b>Vanna \(\gt0\) on a down day with vol up</b> requires \(\text{Vanna}\cdot\delta S\cdot\delta\sigma\gt0\). Both legs have negative vanna, \(\delta S\lt0\) and \(\delta\sigma\gt0\), so each leg's term is positive. But the short 321 put's term counts with sign −1, so part of the long wing's vanna is given back. Net: +91.</li>
+<li><b>Theta is about three times its Taylor value</b> (−93.5 vs \(3\times100\times\sum_i n_i\Theta_i=-29.7\)). Over the weekend the options decayed at Monday's higher vol and lower spot. This is the theta–vega trade-off that shows up across the whole sample (§8).</li>
+<li><b>Gamma is small (+8.7) on a −2.7% day</b> because the book entered gamma-neutral. The convexity that paid came through vol: vanna, volga and vega.</li>
+</ul>
+</div>
+</section>
+
+<!-- ===================================================== 5 -->
+<section id="s5">
+<h2><span class="num">5</span>How the smile moves, and how to split the vega P&amp;L</h2>
+<h3>5.1 Three textbook regimes and one dial</h3>
+<p>The vega bucket uses each strike's own vol change \(\delta\sigma_i\), a "sticky-strike" bookkeeping. Whether that change was <i>caused</i> by spot or by a genuine repricing of risk is a separate question. Derman (1999) described three regimes for a linear skew with slope \(b\lt0\) in moneyness:</p>
+\[
+\begin{aligned}
+\text{sticky strike:}\quad &\sigma(K;S)=\sigma_0+b\,\big(K/S_0-1\big) &&\text{(strike vols do not move; ATM vol rises as spot falls)}\\
+\text{sticky moneyness/delta:}\quad &\sigma(K;S)=\sigma_0+b\,\big(K/S-1\big) &&\text{(the smile travels with spot; ATM vol fixed)}\\
+\text{sticky local vol:}\quad &\sigma(K;S)=\sigma_0+b\,\big((K+S)/S_0-2\big) &&\text{(ATM vol moves twice the skew)}
+\end{aligned}
+\]
+<p>Bergomi's <b>skew stickiness ratio</b> puts the three on one dial. Let \(\mathcal S=\partial\sigma/\partial k\,\big|_{k=0}\) be the ATM skew and \(\beta=d\sigma_{\text{ATM}}/d\ln S\) the regression slope of ATM vol on log-spot. Then:</p>
+\[
+R=\frac{\beta}{\mathcal S}\qquad\Longrightarrow\qquad R=0:\ \text{sticky moneyness},\quad R=1:\ \text{sticky strike},\quad R=2:\ \text{local vol (short maturities)}.
+\]
+<p>The implication for a fixed strike follows. With \(\sigma(K)\approx\sigma_{\text{ATM}}(S)+\mathcal S\ln(K/S)\),</p>
+\[
+\frac{\partial\sigma(K)}{\partial\ln S}=\beta-\mathcal S=(R-1)\,\mathcal S .
+\]
+<p>With negative skew \(\mathcal S\lt0\): if \(R\gt1\) a fall in spot <i>raises</i> every strike's vol, if \(R\lt1\) it <i>lowers</i> them. Sepp (BofAML, 2012) measured SPX one-month SSR at 1.63 in 2007–09, 1.46 in 2009–11 and 1.30 in the 2011–12 range market. Our estimate over 2012–2023 has a median of 1.55, with 10th–90th percentile 1.06–2.16 (§9).</p>
+<figure><div id="fig-regimes" class="plot"></div>
+<figcaption><b>Figure 3.</b> A linear skew, \(\sigma(k)=0.16-0.7k\), after SPY falls 5%, under the three regimes, plotted against <i>strike</i>. The dashed vertical line is a 90 strike. Sticky strike leaves its vol unchanged. Sticky moneyness moves it down the smile, because the strike is now closer to the money where vol is lower. Local vol raises it.</figcaption></figure>
+
+<h3>5.2 Measuring the smile each day</h3>
+<p>For every day and every expiry held, take the out-of-the-money quotes: puts below the forward, calls at or above it, bid above zero and mid at least $0.05. Restrict to \(k\in[-6,+3]\times\sigma_{\text{ATM}}\sqrt\tau\), invert the mids to vols, and keep the curve of points \(\{(k_j,\sigma_j)\}\). Join them linearly: \(f_t(k)\). Fit a quadratic by vega-weighted least squares as well, so the change in <i>slope</i> can be named:</p>
+\[
+\sigma(k)=a+bk+ck^2,\qquad (\hat a,\hat b,\hat c)=\arg\min\sum_j \mathcal V_j\big(\sigma_j-a-bk_j-ck_j^2\big)^2=(X^\top WX)^{-1}X^\top W\sigma,
+\]
+<p>Here \(X\) has rows \((1,k_j,k_j^2)\) and \(W=\operatorname{diag}(\mathcal V_j)\). Vega weights make the fit care about the strikes where vol errors cost money. Over 2012–2023 the median weighted fitting error of the front monthly is 0.5 vol points, with a median of 78 quotes per fit.</p>
+
+<h3>5.3 The split of a strike's vol change</h3>
+<p>A leg with strike \(K\) sits at \(k_0=\ln(K/F_0)\) on day 0 and at \(k_1=\ln(K/F_1)\) on day 1. When spot falls, \(F_1\lt F_0\) and \(k_1\gt k_0\): a downside strike moves <i>toward</i> the money. Its observed change \(\delta\sigma=\sigma_1-\sigma_0\) is split as follows:</p>
+\[
+\delta\sigma=
+\underbrace{f_1(k_1)-f_1(k_0)}_{\text{roll}}
++\underbrace{f_1(0)-f_0(0)}_{\text{level}}
++\underbrace{(b_1-b_0)\,k_0}_{\text{slope}}
++\underbrace{\big[f_1(k_0)-f_1(0)\big]-\big[f_0(k_0)-f_0(0)\big]-(b_1-b_0)k_0}_{\text{shape}}
++\underbrace{\varepsilon}_{\text{resid}} .
+\]
+<div class="box def"><div class="bt">Why the five terms add up, and what each one is</div>
+<p>Adding roll, level, slope and shape telescopes to \(f_1(k_1)-f_0(k_0)\). The strike's vol on each day sits on that day's curve: \(\sigma_0=f_0(k_0)\) and \(\sigma_1=f_1(k_1)\), up to quote noise. So the residual \(\varepsilon=\big[\sigma_1-f_1(k_1)\big]-\big[\sigma_0-f_0(k_0)\big]\) is just the change in the strike's distance from the curve, and is small.</p>
+<ul>
+<li><b>Roll:</b> the strike slides along <i>today's</i> smile because the forward moved. This is the sticky-moneyness effect. For a long downside put on a down day it is negative: the strike moves to where the smile is lower.</li>
+<li><b>Level:</b> ATM-forward vol change at fixed moneyness, the "VIX-like" move.</li>
+<li><b>Slope:</b> the change in the fitted slope, felt in proportion to how far out the strike is. A steepening (\(\delta b\lt0\)) raises downside strike vols, since \(k_0\lt0\).</li>
+<li><b>Shape:</b> whatever else changed in the smile at that moneyness, for example the wing curving up.</li>
+<li><b>Outside:</b> when a strike lies beyond the quoted curve on either day, its whole \(\delta\sigma\) goes to a separate bucket. This happens for far-out puts in their last week, when the mid is under $0.05.</li>
+</ul>
+<p>Weight each term by \(100\,n_i\,\mathcal V_i\) and add across legs. The five (six with outside) vega sub-buckets then add up exactly to the vega bucket of §3.</p>
+</div>
+<p><b>The worked day, split.</b> On 24 Feb 2020 ATM vol rose from 15.37% to 21.36%. The fitted slope went from −1.153 to −1.281, a steepening. For the 294 put, the +4.146 vp splits into roll −2.672, level +5.986, slope +1.594, shape −0.757 and residual −0.005. For the 321 put, the +3.287 vp splits into −2.920, +5.986, +0.468, −0.241 and −0.006. In $ per 100 shares, the book's vega of +74.0 is level +71.0, roll −24.5, slope +51.4, shape −23.9 and residual −0.05. On that day the book really was paid for skew steepening.</p>
+
+<h3>5.4 Skew exposure</h3>
+<p>The slope term gives a natural exposure. The P&amp;L from a slope change \(\delta b\) is \(\sum_i 100\,n_i\,\mathcal V_i\,k_i\,\delta b\). We report</p>
+\[
+\text{SkewExp}=\frac{-0.1\times\sum_i 100\,n_i\,\mathcal V_i\,k_i}{100\,S}\times10^{4}\ \text{bp},
+\]
+<p>the P&amp;L of a 0.1 <i>steepening</i> (\(\delta b=-0.1\)), in bp of notional. Positive means <b>long skew</b>. A 0.1 change in \(b\) is a 1-vol-point change in the spread between a strike 10% below the forward and ATM. The median at entry is +12.1 bp for the tail γ-neutral book, +3.5 bp for the 0.5× tail book and −2.6 bp for the grind book. So the tail books are long skew and the grind book is short.</p>
+</section>
+
+<!-- ===================================================== 6 -->
+<section id="s6">
+<h2><span class="num">6</span>Spot–vol beta, shadow delta and effective gamma</h2>
+<p>The Taylor expansion treats \(\delta S\) and \(\delta\sigma\) as independent. In index options they are not: vol is bid when spot falls. Model the systematic part as \(\delta\sigma=\tilde\beta\,\delta S+\eta\), where \(\eta\) is the vol move not explained by spot. Substituting into the expansion of §3.1 and collecting powers of \(\delta S\):</p>
+\[
+\begin{aligned}
+\delta V&=\Delta\,\delta S+\tfrac12\Gamma\,\delta S^2+\mathcal V(\tilde\beta\delta S+\eta)+\text{Vanna}\,\delta S(\tilde\beta\delta S+\eta)+\tfrac12\text{Volga}(\tilde\beta\delta S+\eta)^2+\Theta\delta t\\
+&=\underbrace{\big(\Delta+\tilde\beta\,\mathcal V\big)}_{\Delta_{\text{eff}}\ (\text{shadow delta})}\delta S+\tfrac12\underbrace{\big(\Gamma+2\tilde\beta\,\text{Vanna}+\tilde\beta^{2}\,\text{Volga}\big)}_{\Gamma_{\text{eff}}}\delta S^2+\mathcal V\eta+(\text{Vanna}+\tilde\beta\,\text{Volga})\,\delta S\,\eta+\tfrac12\text{Volga}\,\eta^2+\Theta\delta t .
+\end{aligned}
+\]
+<div class="box result"><div class="bt">This is where your vanna intuition lives</div>
+<p>With \(\tilde\beta\lt0\) (vol up when spot down), negative vanna gives \(2\tilde\beta\,\text{Vanna}\gt0\). It <b>adds convexity</b>, and positive volga adds more through \(\tilde\beta^2\text{Volga}\).</p>
+<p>A tail backspread entered at zero gamma therefore behaves like a long-gamma position whenever spot and vol move together as usual. The vanna bucket of §3 only records the realised cross term on each day. \(\Gamma_{\text{eff}}\) is the <i>exposure</i> that cross term creates.</p>
+<p>Shadow delta works the same way. A long-vega book (\(\mathcal V\gt0\)) gets \(\tilde\beta\mathcal V\lt0\), so it is effectively shorter delta than Black–Scholes says.</p>
+</div>
+<p><b>Estimating \(\beta\).</b> Each day, build a constant 30-day smile by interpolating the fitted \((a,b,c)\) linearly in \(\tau\) between the two expiries that bracket 30 days. Regress the daily change in its ATM vol on the daily log-return of SPY over the previous 60 sessions, using only data up to that day:</p>
+\[
+\hat\beta_t=\frac{\widehat{\operatorname{Cov}}_{60}\big(\delta a,\ \delta\ln S\big)}{\widehat{\operatorname{Var}}_{60}\big(\delta\ln S\big)},\qquad \tilde\beta=\frac{\hat\beta}{S}\quad(\text{vol per \$ of spot}),\qquad \hat\beta\ \text{is also the vol-point change for a 1\% move}.
+\]
+<p>Over 2012–2023 the median \(\hat\beta\) is −1.29 vol points per 1% SPY move. The 10th–90th percentile range is −1.79 to −0.81. It reached −2.3 in the COVID drop and fell to −0.7 by October 2022. On the worked day, \(\hat\beta=-1.39\), so \(\tilde\beta=-1.39/332.985=-0.00417\) per $. For the book:</p>
+\[
+\begin{aligned}
+\Gamma_{\text{eff}}\cdot S\cdot1\%&=\big(0.0526\big)+\big(2\times(-0.00417)\times(-152.2)\big)(3.330)+\big((-0.00417)^2\times 32390\big)(3.330)\\
+&=0.05+4.23+1.88=6.16\ \text{shares per 1\% move, i.e. }+6.2\%\text{ delta per 1\%},
+\end{aligned}
+\]
+<p>Here the book's raw Vanna is −152.2 shares per unit of vol, its raw Volga $32,390 per unit of vol squared, and \(S\cdot1\%=3.330\). Plain gamma was \(+0.05\%\). Shadow delta: \(3.10+1185.2\times(-0.00417)=-1.85\) shares. The book <i>looked</i> 3% long delta and behaved 2% short.</p>
+<p><b>A second cut of the vega P&amp;L.</b> The same idea splits the vega bucket into a part predicted by spot and a surprise:</p>
+\[
+\text{vega}=\underbrace{\textstyle\sum_i 100n_i\mathcal V_i\,\tilde\beta\,\delta S}_{\text{spot-implied}}+\underbrace{\textstyle\sum_i 100n_i\mathcal V_i\big(\delta\sigma_i-\tilde\beta\,\delta S\big)}_{\text{vol surprise}} .
+\]
+<p>On the worked day this was +44.3 spot-implied and +29.7 surprise, out of +74.0. In the COVID drop, for the tail γ-neutral book: +6.4% and +7.9% of notional.</p>
+<figure><div id="fig-geff" class="plot"></div>
+<figcaption><b>Figure 4.</b> Plain gamma and effective gamma against spot for the three books of Figure 1, for \(\hat\beta=-1.3\) (typical) and −2.0 (stress) vol points per 1%. Units: % delta per 1% move. The gap between the lines is vanna and volga turned into convexity by the spot–vol beta.</figcaption></figure>
+</section>
+
+<!-- ===================================================== 7 -->
+<section id="s7">
+<h2><span class="num">7</span>The two structures</h2>
+<p>Strikes are chosen by Black–Scholes delta at the roll snapshot, on the first standard monthly with at least 28 days to expiry. Ratios are set at entry, from the entry Greeks and prices:</p>
+\[
+n^{\gamma}=\frac{\sum_{\text{body}}|n_j|\,\Gamma_j}{\sum_{\text{wings}}\Gamma_j},\qquad n^{\$}=\frac{\sum_{\text{body}}|n_j|\,\text{mid}_j}{\sum_{\text{wings}}\text{mid}_j},
+\]
+<p>The first is the wing quantity that zeroes the book's gamma. The second is the quantity whose premium offsets the body's (cost-neutral). With the 40Δ/15Δ grind book and the 25Δ/5Δ tail book, the median γ-neutral ratios in the backtest are 1.7 and 4.5. The cost-neutral ratios are 3.35 and 4.9.</p>
+<figure><div id="fig-payoff" class="plot"></div>
+<figcaption><b>Figure 5.</b> P&amp;L at expiry, including the entry premium, per share, against SPY at expiry (S = 100 at entry), on the stylised smile. The grind book pays when SPY ends 2.5–11% lower or 3–6.5% higher, and loses near the entry level and in larger moves either way. The tail books lose most at the long 5Δ strike (−12%), where the short put is deep in the money and the long puts are worthless. They only pay below about −15% (γ-neutral) or −16.5% (0.5×; it also keeps a small credit above −3.5%).</figcaption></figure>
+<table class="num" id="tbl-entry"></table>
+<p class="cap"><b>Table 1.</b> Median exposures at entry over all rolls, 2012–2023, per 100 SPY shares. Units as in §1; skew exposure is the bp gained from a 0.1 steepening.</p>
+</section>
+
+<!-- ===================================================== 8 -->
+<section id="s8">
+<h2><span class="num">8</span>Results, 2012–2023</h2>
+<table class="num" id="tbl-metrics"></table>
+<p class="cap"><b>Table 2.</b> SPY plus overlay, full sample. Account = SPY total return plus option P&amp;L on the same notional. Trades count option legs opened or closed. Expiry settlements are excluded, so held-to-expiry books show fewer trades.</p>
+<div class="box warn"><div class="bt">One event carries the tail numbers</div>
+<p>The tail books make 14–68% of notional in the COVID drop alone. Outside the COVID window the 0.5× and 1× books are roughly flat. The γ-neutral and cost-neutral books lose 28–35% of notional over the other eleven years. A Sharpe ratio built on one crash is a statement about that crash.</p>
+</div>
+
+<h3>8.1 Event attribution</h3>
+<p>Pick an event. Bars show each bucket's sum over the window, in % of SPY notional, with the vega bucket split as in §5.</p>
+<div class="seg" id="sel-event"></div>
+<figure><div id="fig-events" class="plot tall"></div>
+<figcaption><b>Figure 6.</b> Option P&amp;L by bucket for the six books. "Engine" in the hover is the backtester's own option P&amp;L for the same window; the attribution reproduces it to within 2% over the full sample.</figcaption></figure>
+<div class="box note"><div class="bt">Reading the full sample (choose "Full sample")</div>
+<p>For the tail γ-neutral book, theta is −135% of notional over eleven years. Vega (+70%) and volga (+33%) give back three quarters of it.</p>
+<p>That is not luck. A fixed downside strike's implied vol tends to <i>rise</i> as expiry approaches, because short-dated skew is steeper in \(k\): it scales roughly with \(1/\sqrt\tau\). So the decay at constant vol overstates what the long puts actually lose.</p>
+<p>A caveat on measurement: 32 of those 70 vega points sit in the "outside" sub-bucket. They come from far-out strikes in their last week, priced below $0.05 and beyond the quoted smile, so part of the offset rests on thin quotes. Even excluding it, vega and volga still return about half of the theta.</p>
+<p>A desk that reads theta alone will overestimate the bleed of a tail book. A desk that reads theta + vega + volga will not.</p>
+</div>
+
+<h3>8.2 Through time: exposures and cumulative P&amp;L</h3>
+<div class="seg" id="sel-window"></div>
+<div class="seg" id="sel-run"></div>
+<figure><div id="fig-exp" class="plot tall"></div>
+<figcaption><b>Figure 7.</b> Exposures of the selected books through the window: delta, plain vs effective gamma, vanna, vega and skew exposure (units §1). </figcaption></figure>
+<figure><div id="fig-cum" class="plot tall"></div>
+<figcaption><b>Figure 8.</b> Cumulative P&amp;L by bucket for the first selected book, % of SPY notional, with the vega sub-buckets shown separately.</figcaption></figure>
+</section>
+
+<!-- ===================================================== 9 -->
+<section id="s9">
+<h2><span class="num">9</span>What the skew actually did: COVID vs 2022</h2>
+<p>"Skew" names several different numbers, and in a crash they can move in opposite directions. Mixon (2011) showed this on SPX: at constant risk-neutral skewness, moving ATM vol from 10% to 50% raises the 25Δ risk reversal about five-fold, while the 90–110 spread divided by ATM falls by two-thirds. All of the following are computed on the constant 30-day smile:</p>
+<table class="sym">
+<tr><th>Measure</th><th>Formula</th><th>What it answers</th></tr>
+<tr><td>ATM vol</td><td>\(a=\sigma(k{=}0)\)</td><td>level</td></tr>
+<tr><td>Slope</td><td>\(b=\partial\sigma/\partial k\,\big|_{0}\)</td><td>vol per unit of log-moneyness: what a <b>fixed strike</b> feels</td></tr>
+<tr><td>Slope / ATM</td><td>\(b/a\)</td><td>skew relative to the level</td></tr>
+<tr><td>90% put premium</td><td>\(\sigma(-0.10)-\sigma(0)=-0.1b+0.01c\)</td><td>vol points between a 10% OTM put and ATM</td></tr>
+<tr><td>25Δ risk reversal (approx.)</td><td>\(\text{RR}_{25}\approx-2b\,z_{25}\,a\sqrt\tau,\ z_{25}=0.6745\)</td><td>vol points per unit of <b>delta</b>: what a delta-quoted desk sees</td></tr>
+<tr><td>RR / ATM</td><td>\(\text{RR}_{25}/a\)</td><td>Mixon's preferred normalised skew</td></tr>
+</table>
+<p>The RR approximation follows from placing the 25Δ strikes at \(k\approx\mp z_{25}\,a\sqrt\tau\) on a linear smile. It ignores curvature and the small drift term, so treat it as a derived indicator, not a quote.</p>
+<table class="num" id="tbl-skew"></table>
+<p class="cap"><b>Table 3.</b> Constant 30-day smile at the start and end of each window, with the range inside the window in brackets.</p>
+<figure><div id="fig-skew" class="plot xtall"></div>
+<figcaption><b>Figure 9.</b> COVID and 2022 side by side (window selector above), 30-day constant maturity. One panel per measure, each on its own axis.</figcaption></figure>
+<div class="box result"><div class="bt">The verdict on the skew intuition</div>
+<ul>
+<li><b>COVID drop.</b> ATM vol went from 13% to 61% (peak 77%). The <i>delta-space</i> skew exploded: RR\(_{25}\) went from 5.5 to 13 vol points, peaking at 31. That is the skew a vol desk quotes, and in that sense it steepened: it more than doubled, and at its peak it was 5.7 times its starting level. The <i>strike-space</i> slope flattened from −1.08 to −0.55 after briefly steepening to −1.29. Slope/ATM collapsed from −8.2 to −0.9.
+<ul><li>A hedge holds strikes, not deltas, so the slope bucket of the tail γ-neutral book was −1.3%, and the vega gain came from level (+12.4%).</li>
+<li>SSR rose from 1.3 to 3.1: ATM vol rose far more than the skew would explain.</li></ul></li>
+<li><b>2022 grind.</b> Every coordinate flattened. Slope went from −0.92 to −0.42, and RR/ATM from 0.36 to 0.16. The 90% put premium halved from 10.9 to 5.4 vol points. Spot–vol beta weakened from −1.95 to −0.69 vol points per 1%, so the spot-implied vega engine that pays a tail book was switched off.
+<ul><li>The tail γ-neutral book lost 14.1%, almost all of it theta (−11.6%) and delta (−6.9%).</li></ul></li>
+<li><b>Q4 2018.</b> A middle case. Slope was flat (−0.62 → −0.68) while ATM tripled, and SSR rose to about 1.9. The tail books still lost: SPY settled between the strikes at the October and December expiries (276.9 against 287/269, and 240.8 against 263/239).</li>
+</ul>
+</div>
+</section>
+
+<!-- ===================================================== 10 -->
+<section id="s10">
+<h2><span class="num">10</span>Desk takeaways</h2>
+<ol class="take">
+<li><b>Name the attribution convention before arguing about Greeks.</b> Exact revaluation, the order of the steps, the vol used per strike and daily re-basing all move P&amp;L between buckets without changing the total. With daily re-basing, a crash's P&amp;L shows up mostly as delta, because yesterday's vanna and gamma became today's delta.</li>
+<li><b>Vanna matters as convexity, not as a line item.</b> Monitor \(\Gamma_{\text{eff}}=\Gamma+2\tilde\beta\,\text{Vanna}+\tilde\beta^2\text{Volga}\) at the desk's current \(\hat\beta\). A tail book at zero gamma can be +6% delta per 1% effective. A "gamma-neutral" grind book turns short effective gamma once spot falls toward its short wing.</li>
+<li><b>Quote skew in the coordinate that pays you.</b> A fixed-strike hedge is paid by the slope in log-moneyness and by the ATM level, not by the 25Δ risk reversal. RR can more than double while the strike-space slope flattens, as in COVID.</li>
+<li><b>Grind and crash need opposite structures.</b> The grind book is long the near-money body and short the wings. It earns theta and a modest level gain in an orderly decline, and becomes a net short put through a gap. The tail book is long wings, so it is long vega, volga and skew. It pays only when spot reaches the long strikes with \(\hat\beta\) at its stress values (−1.7 to −2.3 vol points per 1%). It bleeds when the decline stops between the strikes, or when \(\hat\beta\) collapses as in 2022.</li>
+<li><b>Read theta with vega and volga.</b> For long-wing books, constant-vol theta overstates the bleed: for the tail γ-neutral book, vega and volga returned 103 of the 135 points of notional that theta charged. The fixed strike's vol rises as expiry nears.</li>
+<li><b>Size by the scenario, not by the Sharpe ratio.</b> In this sample the tail's full-period Sharpe is one event. The two books are complementary, so test a combined book: γ-neutral grind plus a small backspread.</li>
+</ol>
+</section>
+
+<!-- ===================================================== 11 -->
+<section id="s11">
+<h2><span class="num">11</span>Appendix: data, checks, limits, references</h2>
+<h3>Data and cleaning</h3>
+<ul>
+<li>SPY option quotes from the CBOE end-of-day files at the 15:30 ET snapshot, 2012–2023. Spot is the snapshot SPY mid, filled by put–call parity where missing. The rate is the 3-month T-bill. Dividends are projected point-in-time from past ex-dates.</li>
+<li>Implied vols come from mids. A quote whose time value lies inside its own bid–ask (deep ITM, or bid zero) carries no usable vol, so the leg keeps its previous IV.</li>
+<li>One-day quote spikes (more than 5 vol points away from both neighbouring days, which agree within 2 points) are re-marked at the neighbours' average.</li>
+<li>A missing quote carries the previous mark plus the model move.</li>
+<li>Expiring legs are valued at intrinsic. Saturday-dated expiries before 2015 settle on the Friday session.</li>
+</ul>
+<h3>Checks</h3>
+<table class="num" id="tbl-recon"></table>
+<p class="cap"><b>Table 4.</b> Full-sample option P&amp;L, % of notional. The attribution (sum of all buckets and residual) against the backtest engine. The gap comes from days where the engine carried a stale quote and the attribution re-marked it.</p>
+<ul>
+<li>Additivity is enforced by construction. The six Greek buckets plus residual equal the actual mark-to-market each day. The vega sub-buckets add up to the vega bucket, with a maximum daily error of 0.000.</li>
+<li>Unit tests pin the waterfall to exact repricing, the Taylor limit for small moves, intrinsic value at expiry, the smile fit, the vol split, the constant-maturity interpolation and the point-in-time beta. This includes a test that a change to future data does not alter past betas.</li>
+</ul>
+<h3>Limits</h3>
+<ul>
+<li><b>Daily granularity.</b> Intraday paths (for example 16 March 2020) are not seen.</li>
+<li><b>Fixed IV inputs for the waterfall.</b> Rate and dividend changes overnight go to the residual.</li>
+<li><b>Approximate risk reversal.</b> The 25Δ RR is computed from the fitted linear term. The constant-maturity smile is a linear interpolation in \(\tau\).</li>
+<li><b>Beta assumes linearity.</b> It is a 60-day linear regression and lags regime changes by construction.</li>
+<li><b>One instrument.</b> All results are on SPY. Index (SPX) options are European, cash-settled and carry different tax treatment.</li>
+<li><b>Sample dependence.</b> The tail results rest on one large event (§8).</li>
+</ul>
+<h3>References</h3>
+<ol class="refs">
+<li>Derman, E. (1999). Regimes of volatility. <i>Risk</i>, April. As restated in Sepp (2012).</li>
+<li>Sepp, A. (2012). Empirical calibration and minimum-variance delta under log-normal stochastic volatility dynamics. BofA Merrill Lynch, slides. <a href="https://www.bayes.citystgeorges.ac.uk/__data/assets/pdf_file/0019/151093/Sepp.pdf">link</a></li>
+<li>Bergomi, L. (2016). <i>Stochastic Volatility Modeling</i>. Chapman &amp; Hall/CRC. Skew stickiness ratio, ch. 2 and 9.</li>
+<li>Friz, P. and Gatheral, J. (2024). Computing the SSR. <a href="https://arxiv.org/abs/2406.16131">arXiv:2406.16131</a></li>
+<li>Daglish, T., Hull, J. and Suo, W. (2007). Volatility surfaces: theory, rules of thumb, and empirical evidence. <i>Quantitative Finance</i> 7(5). <a href="https://www-2.rotman.utoronto.ca/~hull/DownloadablePublications/DHSPaperdraft7.pdf">link</a></li>
+<li>Hull, J. and White, A. (2017). Optimal delta hedging for options. <i>Journal of Banking &amp; Finance</i> 82. <a href="https://ideas.repec.org/a/eee/jbfina/v82y2017icp180-190.html">link</a></li>
+<li>Castagna, A. and Mercurio, F. (2007). The vanna-volga method for implied volatilities. <i>Risk</i>, January.</li>
+<li>Mixon, S. (2011). What does implied volatility skew measure? <i>Journal of Derivatives</i> 18(4). <a href="https://businessweek.ivolatility.com/doc/JOD-MIXON_(2011)_+_Appendix.pdf">link</a></li>
+<li>Cboe (2022). The VIX index and muted volatility in 2022; How can long volatility go down when the VIX index goes up? Cboe Insights. <a href="https://www.cboe.com/insights/posts/the-vix-index-and-muted-volatility-in-2022">link</a> · <a href="https://www.cboe.com/insights/posts/how-can-long-volatility-go-down-when-the-vix-index-goes-up">link</a></li>
+<li>Israelov, R. (2019). Pathetic protection: the elusive benefits of protective puts. <i>Journal of Alternative Investments</i>. <a href="https://www.aqr.com/-/media/AQR/Documents/Journal-Articles/Pathetic-Protection-JAI-Wint19.pdf">link</a></li>
+<li>Newfound Research (2020). Tail hedging, March 2020 case study. <a href="https://blog.thinknewfound.com/2020/06/tail-hedging/">link</a></li>
+</ol>
+</section>
