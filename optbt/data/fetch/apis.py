@@ -20,17 +20,46 @@ class ApiError(RuntimeError):
     pass
 
 
-def http_get_json(url: str, params: dict, retries: int = 3, timeout: float = 60.0) -> dict:
+def _retry_after(headers, default: float = 62.0) -> float:
+    raw = headers.get("Retry-After") if headers else None
+    if raw:
+        try:
+            return min(max(float(raw), 5.0), 90.0)
+        except ValueError:
+            pass
+    return default
+
+
+def http_get_json(url: str, params: dict, retries: int = 5, timeout: float = 60.0, on_retry=None) -> dict:
     q = url + "?" + urllib.parse.urlencode(params)
     for i in range(retries):
         try:
             with urllib.request.urlopen(q, timeout=timeout) as r:
-                return json.loads(r.read())
+                data = json.loads(r.read())
         except urllib.error.HTTPError as e:
-            if e.code in (429, 500, 502, 503) and i < retries - 1:
-                time.sleep(8 * (i + 1))
+            if e.code == 429 and i < retries - 1:
+                wait = _retry_after(e.headers, 62.0)
+                if on_retry:
+                    on_retry(f"rate limit (HTTP 429): waiting {int(wait)}s (retry {i + 2}/{retries})")
+                time.sleep(wait)
+                continue
+            if e.code in (500, 502, 503) and i < retries - 1:
+                wait = 8 * (i + 1)
+                if on_retry:
+                    on_retry(f"HTTP {e.code}: waiting {wait}s (retry {i + 2}/{retries})")
+                time.sleep(wait)
                 continue
             raise ApiError(f"{url}: HTTP {e.code}") from None
+        if isinstance(data, dict) and data.get("status") == "error" and (
+            data.get("code") == 429 or "credits for the current minute" in str(data.get("message", "")).lower()
+        ):
+            if i < retries - 1:
+                wait = 62.0
+                if on_retry:
+                    on_retry(f"rate limit (Twelve Data): waiting {int(wait)}s (retry {i + 2}/{retries})")
+                time.sleep(wait)
+                continue
+        return data
     raise ApiError(f"{url}: no response")
 
 
@@ -52,12 +81,15 @@ def _td_check(j: dict) -> list:
 
 
 def twelve_data_bars(symbol: str, start, end, interval: str, apikey: str, out: str, http_get=None,
-                     days_per_call: int | None = None) -> str:
+                     days_per_call: int | None = None, progress=None) -> str:
     """Bars in America/New_York, label = bar start, ascending, unique. Written to out (CSV)."""
-    get = http_get or http_get_json
-    days_per_call = days_per_call or (10 if interval.endswith("min") else 3000)
+    get = http_get or (lambda u, p: http_get_json(u, p, on_retry=progress))
+    days_per_call = days_per_call or (12 if interval.endswith("min") else 3000)
+    chunks = list(_chunks(start, end, days_per_call))
     rows = []
-    for a, b in _chunks(start, end, days_per_call):
+    for idx, (a, b) in enumerate(chunks, 1):
+        if progress and len(chunks) > 1:
+            progress(f"Twelve Data: {symbol} {interval} {a:%Y-%m-%d}..{b:%Y-%m-%d} ({idx}/{len(chunks)})")
         rows += _td_check(get(f"{TD_URL}/time_series", dict(
             symbol=symbol, interval=interval, start_date=f"{a:%Y-%m-%d} 00:00:00", end_date=f"{b:%Y-%m-%d} 23:59:59",
             timezone="America/New_York", outputsize=5000, apikey=apikey)))

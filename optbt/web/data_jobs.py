@@ -90,14 +90,21 @@ class DataLoader:
         log = job["log"].append
         try:
             with self._lock:  # one load at a time: downloads and the 2-core box are the bottleneck
-                ext = self.dir / "external" / r["name"]
-                fetch_external(r["underlying"], r["start"], r["end"], str(ext), os.environ[SECRETS["twelve_data"]],
-                               os.environ[SECRETS["fred"]], progress=log, http_get=self.http_get)
                 if self._lake is None:
                     log("Meridium: reading journals")
                     self._lake = self.lake_factory()
+                lo, hi = pd.Timestamp(r["start"]).normalize(), pd.Timestamp(r["end"]).normalize()
+                avail = sorted(set(self._lake.days("cbbo-1m")) & set(self._lake.days("definition")))
+                days = [d for d in avail if lo <= d <= hi]
+                if not days:
+                    span = f" (available: {avail[0].date()}..{avail[-1].date()}, {len(avail)} days)" if avail else ""
+                    raise ValueError(f"no Meridium cbbo-1m + definition days in {lo.date()}..{hi.date()}{span}")
+                log(f"Meridium: {len(days)} day(s) in {lo.date()}..{hi.date()} ({days[0].date()}..{days[-1].date()})")
+                ext = self.dir / "external" / r["name"]
+                fetch_external(r["underlying"], days[0], days[-1], str(ext), os.environ[SECRETS["twelve_data"]],
+                               os.environ[SECRETS["fred"]], progress=log, http_get=self.http_get)
                 store = self.dir / "stores" / r["name"]
-                res = load_meridium(self._lake, r["underlying"], r["start"], r["end"], str(store),
+                res = load_meridium(self._lake, r["underlying"], days[0], days[-1], str(store),
                                     clocks=tuple(r["clocks"]), external_dir=str(ext), work_dir=str(self.dir / "work"),
                                     progress=log)
                 with self.ws._lock:

@@ -26,9 +26,10 @@ def fetch_external(underlying: str, start, end, external_dir: str, td_key: str, 
     p = external_paths(external_dir, underlying)
     s, e = pd.Timestamp(start), pd.Timestamp(end)
     progress(f"Twelve Data: {underlying} 1-min bars {s.date()}..{e.date()}")
-    apis.twelve_data_bars(underlying, s, e, "1min", td_key, str(p["bars_1m"]), http_get=http_get)
+    apis.twelve_data_bars(underlying, s, e, "1min", td_key, str(p["bars_1m"]), http_get=http_get, progress=progress)
     progress(f"Twelve Data: {underlying} daily bars and dividends")
-    apis.twelve_data_bars(underlying, s - pd.Timedelta(days=400), e, "1day", td_key, str(p["bars_1d"]), http_get=http_get)
+    apis.twelve_data_bars(underlying, s - pd.Timedelta(days=400), e, "1day", td_key, str(p["bars_1d"]),
+                          http_get=http_get, progress=progress)
     apis.twelve_data_dividends(underlying, s - pd.Timedelta(days=760), e, td_key, str(p["divs"]), http_get=http_get)
     progress("FRED: DTB3")
     apis.fred_series("DTB3", s - pd.Timedelta(days=30), e, fred_key, str(p["rate"]), http_get=http_get)
