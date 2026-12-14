@@ -46,7 +46,7 @@ class RcloneRemote:
     """The lake on Google Drive through rclone. The rclone config comes base64-encoded in an environment variable
     (a Replit Secret); it is decoded to a 0600 temp file and never printed or logged."""
 
-    def __init__(self, remote: str, config_env: str = "RCLONE_CONFIG_B64", rclone: str = "rclone"):
+    def __init__(self, remote: str, config_env: str = "RCLONE_CONFIG_B64", rclone: str | None = None):
         raw = os.environ.get(config_env)
         if not raw:
             raise RuntimeError(f"secret {config_env} is not set")
@@ -54,7 +54,8 @@ class RcloneRemote:
         os.fchmod(fd, 0o600)
         with os.fdopen(fd, "wb") as f:
             f.write(base64.b64decode(raw))
-        self.remote, self.config_path, self.rclone = remote.rstrip("/"), path, rclone
+        self.remote, self.config_path = remote.rstrip("/"), path
+        self.rclone = rclone or os.environ.get("RCLONE_BIN", "rclone")  # OneDrive personal downloads need rclone >= 1.68.2
 
     def _run(self, *args: str) -> bytes:
         p = subprocess.run([self.rclone, "--config", self.config_path, *args], capture_output=True)
