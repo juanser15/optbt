@@ -60,3 +60,30 @@ The sign flips on a single spread. The bar price of the 156P on 06-04 was 1.445,
 - Mode A is a standalone executor. It is not yet wired into `engine/loop.py` strategy specs (delta selection needs IV from bars + spot + rate).
 - Mode B (hourly bars), Mode E (TCBBO) and the scale steps (5 sessions → month → year) have not been run for long history. The Dec-2025 cbbo path has already been validated for 1, 5 and about 20 days (`docs/databento-adapter.md`).
 - The Statistics 2021Q2 and Definitions 2025Q1 quarantines are excluded by default; nothing was read from them.
+
+## Mode A store: delta strikes in the main engine (2026-12-15)
+`optbt/data/adapters/databento_bar_store.py` and `tools/build_databento_bar_store.py` turn verified ohlcv-1d, definitions and statistics into a normal chain store, which `ChainStore` and the engine read unchanged.
+
+Each session n carries three things:
+- **Price.** Bar n's venue-median close, with a modeled band ref ± max(5% × ref, $0.01). The band is not a quote; `price_basis` and `execution_mode` say so on every row.
+- **Greeks.** Black-Scholes from bar n−1, using spot close, DTB3 and trailing dividend yield as of n−1 (`greeks_asof`). Delta and gamma picks therefore use information complete at the previous close, and the fill lands on the next bar.
+- **Open interest.** The 09:31 statistics record.
+
+Run Mode A with `spread_frac = 0.5`, so fills sit at the band edge, plus $0.65 per contract.
+
+Build, Apr-2013 → Mar-2014 (12 periods, 55 files, 2.0 GB raw, all SHA-checked):
+- 50–73 s per month, peak 2.4 GB RSS.
+- Store: 278k rows, 15 MB.
+- 73–74% of rows have prior-session greeks.
+- 594–3,028 id-reuse rows dropped per month.
+
+Same specs, same window (2013-04-19 → 2014-03-31), SPY + overlay. Results in `reports/databento/modeA-vs-modeC-2013q2-2014q1-v1.json`.
+
+| Book | Mode | CAGR | Sharpe | Vol | Max DD | Trades |
+|---|---|---|---|---|---|---|
+| Grind 40Δ/15Δ γ-neutral | C (Cboe 15:30 quotes) | 24.4% | 2.10 | 10.7% | −6.0% | 52 |
+| Grind 40Δ/15Δ γ-neutral | A (Databento daily bars) | 20.2% | 1.74 | 10.9% | −6.2% | 52 |
+| Tail −25Δ / +3×5Δ | C | 25.0% | 1.78 | 13.0% | −7.0% | 26 |
+| Tail −25Δ / +3×5Δ | A | 25.3% | 1.83 | 12.7% | −6.8% | 26 |
+
+Strikes picked by delta in Mode A sit within 0–3 strikes of the Cboe vendor-delta picks. The gap comes from the one-session greeks lag and from implied vols taken from trade prices.

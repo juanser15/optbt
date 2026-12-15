@@ -53,7 +53,8 @@ class Workspace:
                 und = part.parent.name.split("=", 1)[1]
                 clocks.append(dict(underlying=und, clock=part.name.split("=", 1)[1],
                                    first=min(m["first_ts"] for m in man)[:10], last=max(m["last_ts"] for m in man)[:10],
-                                   rows=int(sum(m.get("rows", 0) for m in man))))
+                                   rows=int(sum(m.get("rows", 0) for m in man)),
+                                   execution_mode=man[0].get("execution_mode", "C_quotes")))
             out.append(dict(name=name, root=root, clocks=clocks, has_market=(Path(root) / "market").exists()))
         return out
 

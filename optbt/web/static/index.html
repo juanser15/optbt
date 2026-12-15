@@ -125,6 +125,8 @@ table.runs tr:hover td{background:#f8fafc}
 <script>
 const PAL=["#257de0","#f47230","#00b894","#f2a600","#ee7fac","#008a17","#6a4ce2","#ec4647"],BENCH="#3c4043";
 const $=id=>document.getElementById(id);
+const MODE={C_quotes:"quotes (bid/ask)",A_daily_trade_bar:"Mode A: daily trade bars"};
+const runMode=r=>{const s=STORES.find(x=>x.name===r.store);const c=s&&s.clocks.find(x=>x.clock===r.clock);return c?(MODE[c.execution_mode]||c.execution_mode):""};
 const PRESETS={
  "Overlay: long 40Δ body / short 15Δ wings, gamma neutral":{mode:"overlay",sched:"monthly_opex",tenor:"nearest_monthly",tval:28,hedge:"none",settle:"snapshot",
    legs:[["C","delta",0.40,1],["P","delta",-0.40,1],["C","delta",0.15,"gamma_neutral"],["P","delta",-0.15,"gamma_neutral"]]},
@@ -181,7 +183,7 @@ function currentStore(){return STORES.find(s=>s.name===$("store").value)}
 function currentClock(){const s=currentStore();return s&&s.clocks.find(c=>c.clock===$("clock").value)}
 function fillClocks(){
   const s=currentStore();$("clock").innerHTML="";
-  (s?s.clocks:[]).forEach(c=>{const o=document.createElement("option");o.value=c.clock;o.textContent=`${c.clock} · ${c.first} → ${c.last}`;$("clock").appendChild(o)});
+  (s?s.clocks:[]).forEach(c=>{const o=document.createElement("option");o.value=c.clock;o.textContent=`${c.clock} · ${c.first} → ${c.last} · ${MODE[c.execution_mode]||c.execution_mode}`;$("clock").appendChild(o)});
   const p=$("clock").querySelector("option[value=daily]");if(p)$("clock").value="daily";
 }
 const pct=(x,d=1)=>x==null?"–":(x*100).toFixed(d)+"%",num=(x,d=2)=>x==null?"–":x.toFixed(d);
@@ -216,7 +218,7 @@ function table(){
   $("runs").innerHTML=rows.map(r=>{const m=r.metrics||{},c=PAL[RUNS.indexOf(r)%PAL.length];
     if(r.error)return `<tr><td></td><td colspan="9">${esc(r.name)} <span class="muted">· ${esc(r.error)}</span></td></tr>`;
     return `<tr><td><input type="checkbox" data-id="${r.id}" ${sel.has(r.id)?"checked":""}></td>
-     <td><span class="sw" style="background:${c}"></span>${esc(r.name)}<span class="pill">${esc(r.store)} · ${esc(r.clock)}</span></td>
+     <td><span class="sw" style="background:${c}"></span>${esc(r.name)}<span class="pill">${esc(r.store)} · ${esc(r.clock)}${runMode(r)?" · "+esc(runMode(r)):""}</span></td>
      <td>${r.mode==="overlay"?"SPY + overlay":"options + bills"}</td><td>${pct(m.cagr)}</td><td>${num(m.sharpe)}</td><td>${pct(m.vol)}</td>
      <td>${pct(m.max_dd)}</td><td>${pct(m.worst_month)}</td><td>${(m.trades??0).toLocaleString()}</td><td class="muted">${m.start} → ${m.end}</td></tr>`}).join("");
   $("nruns").textContent=RUNS.length;

@@ -71,3 +71,25 @@ def extract(raw_dir: str, period: str, root: str, out_dir: str) -> dict:
     bars, rep = read_bars(sorted(glob.glob(f"{raw_dir}/opra-pillar-{period}.ohlcv-1d.*.dbn.zst")), defs)
     bars.to_parquet(f"{out_dir}/ohlcv1d_{period}.{root}.parquet")
     return rep
+
+
+def read_open_interest(paths: list[str], defs: pd.DataFrame, chunk: int = 500_000) -> pd.DataFrame:
+    """stat_type 9 (open interest) mapped on (ET session day of ts_recv, instrument_id).
+
+    One record per contract-day is expected; if several arrive the last by ts_recv wins (never summed)."""
+    import databento as db
+    parts = []
+    ids = set(defs["instrument_id"])
+    for p in paths:
+        for df in db.DBNStore.from_file(p).to_df(count=chunk, map_symbols=False):
+            x = df[(df["stat_type"] == 9) & df["instrument_id"].isin(ids)].reset_index()
+            if len(x):
+                parts.append(x[["ts_recv", "instrument_id", "quantity"]])
+    s = pd.concat(parts, ignore_index=True)
+    s["day"] = _session_day_et(s["ts_recv"])
+    s, _ = map_rows(s, defs)
+    s = s.sort_values("ts_recv").drop_duplicates(["day", "symbol"], keep="last")
+    sym = s["symbol"].str
+    return pd.DataFrame(dict(day=s["day"].values, expiry=pd.to_datetime("20" + sym[6:12], format="%Y%m%d").values,
+                             type=sym[12].values, strike=(sym[13:].astype(int) / 1000.0).values,
+                             oi=s["quantity"].astype("int64").values))
