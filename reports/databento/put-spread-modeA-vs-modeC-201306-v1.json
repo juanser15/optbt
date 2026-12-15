@@ -1,0 +1,127 @@
+{
+ "strategy": "long 1 SPY Jul-13 put near spot / short 1 put near 95% spot; enter 2013-06-03, exit 2013-06-26 (decisions)",
+ "spot_at_decision": 164.35000610351562,
+ "strikes": [
+  164.0,
+  156.0
+ ],
+ "mode_A": {
+  "pnl": -7.57,
+  "fills": [
+   {
+    "leg": "P164",
+    "decision": "2013-06-03",
+    "fill_day": "2013-06-04",
+    "qty": 1,
+    "ref": 3.9,
+    "price": 4.095
+   },
+   {
+    "leg": "P156",
+    "decision": "2013-06-03",
+    "fill_day": "2013-06-04",
+    "qty": -1,
+    "ref": 1.4449999999999998,
+    "price": 1.3727
+   },
+   {
+    "leg": "P164",
+    "decision": "2013-06-26",
+    "fill_day": "2013-06-27",
+    "qty": -1,
+    "ref": 3.83,
+    "price": 3.6385
+   },
+   {
+    "leg": "P156",
+    "decision": "2013-06-26",
+    "fill_day": "2013-06-27",
+    "qty": 1,
+    "ref": 0.92,
+    "price": 0.966
+   }
+  ],
+  "execution_mode": "A_daily_trade_bar",
+  "costs": {
+   "per_contract": 0.65,
+   "slip_frac": 0.05,
+   "min_slip": 0.01
+  }
+ },
+ "mode_C_side": {
+  "pnl": 26.4,
+  "fills": [
+   {
+    "leg": "P164",
+    "fill_day": "2013-06-04",
+    "qty": 1,
+    "bid": 4.02,
+    "ask": 4.04,
+    "price": 4.04
+   },
+   {
+    "leg": "P156",
+    "fill_day": "2013-06-04",
+    "qty": -1,
+    "bid": 1.52,
+    "ask": 1.54,
+    "price": 1.52
+   },
+   {
+    "leg": "P164",
+    "fill_day": "2013-06-27",
+    "qty": -1,
+    "bid": 3.69,
+    "ask": 3.71,
+    "price": 3.69
+   },
+   {
+    "leg": "P156",
+    "fill_day": "2013-06-27",
+    "qty": 1,
+    "bid": 0.87,
+    "ask": 0.88,
+    "price": 0.88
+   }
+  ],
+  "execution_mode": "C_quote_side_cboe_1530"
+ },
+ "mode_C_mid": {
+  "pnl": 29.9,
+  "fills": [
+   {
+    "leg": "P164",
+    "fill_day": "2013-06-04",
+    "qty": 1,
+    "bid": 4.02,
+    "ask": 4.04,
+    "price": 4.029999999999999
+   },
+   {
+    "leg": "P156",
+    "fill_day": "2013-06-04",
+    "qty": -1,
+    "bid": 1.52,
+    "ask": 1.54,
+    "price": 1.53
+   },
+   {
+    "leg": "P164",
+    "fill_day": "2013-06-27",
+    "qty": -1,
+    "bid": 3.69,
+    "ask": 3.71,
+    "price": 3.7
+   },
+   {
+    "leg": "P156",
+    "fill_day": "2013-06-27",
+    "qty": 1,
+    "bid": 0.87,
+    "ask": 0.88,
+    "price": 0.875
+   }
+  ],
+  "execution_mode": "C_quote_mid_cboe_1530 (reference only, not executable)"
+ }
+}

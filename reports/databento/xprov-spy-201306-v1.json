@@ -1,0 +1,39 @@
+{
+ "days": {
+  "cboe": 20,
+  "databento_bars": 20
+ },
+ "contract_days": {
+  "cboe_quotes": 23600,
+  "databento_traded_bars": 21387,
+  "both": 9993,
+  "cboe_only(untraded or not in bars)": 13607,
+  "databento_only": 11394
+ },
+ "price": {
+  "median |close_med - cboe_mid| $": 0.06500000000000039,
+  "median |dev| in half-spreads": 4.636363636363675,
+  "share close inside cboe 15:30 bid/ask": 0.2664865405784049,
+  "share inside, contracts with vol>=100": 0.24378858605631681,
+  "median venue close range $": 0.12,
+  "median cboe spread $": 0.020000000000000018,
+  "median venues per contract-day": 6.0
+ },
+ "open_interest": {
+  "matched": 23600,
+  "share equal": 1.0,
+  "median abs diff": 0.0,
+  "updates per contract-day": {
+   "1": 23600
+  },
+  "db OI availability time ET": {
+   "09:31": 23600
+  }
+ },
+ "databento_only_by_dte": {
+  "min": 0.0,
+  "50%": 205.0,
+  "max": 929.0
+ },
+ "cboe_only_median_oi": 100.0
+}

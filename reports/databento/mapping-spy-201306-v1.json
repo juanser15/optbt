@@ -1,0 +1,27 @@
+{
+ "update_action": {
+  "A": 53506
+ },
+ "class": {
+  "P": 26753,
+  "C": 26753
+ },
+ "multiplier": {
+  "2147483647": 53506
+ },
+ "underlying": {
+  "SPY": 53506
+ },
+ "defs_per_day": {
+  "min": 2560.0,
+  "max": 2746.0
+ },
+ "def_time_ET": {
+  "09:31": 49284,
+  "09:30": 4222
+ },
+ "bar_rows": 102997,
+ "mapped_same_day": 102997,
+ "symbol_agrees": 102997,
+ "ids_with_>1_symbol_in_month": 0
+}
