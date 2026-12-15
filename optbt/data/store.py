@@ -103,6 +103,8 @@ class ChainStore:
             man = [m for m in man if m["year"] in self.years]
             if not man:
                 raise ValueError(f"no partitions for years {self.years} under {part}")
+        # Mode A (trade-bar) stores carry greeks from the prior session; quote stores carry same-snapshot greeks
+        self.execution_mode = (man[0].get("execution_mode", "C_quotes") if man else "C_quotes")
         self.data_version = data_version(man + ([{"filter": {"years": self.years, "max_dte": max_dte}}]
                                                 if (self.years or max_dte) else []))
         self.cache_dir = cache_dir
@@ -197,16 +199,19 @@ class ChainStore:
             ok = (bid > 0) & ((spr / mid < PICK_MAX_REL_SPREAD) | (spr < PICK_MAX_ABS_SPREAD))
         return ok & np.isfinite(dl) & (dl != 0) if need_delta else ok
 
-    def pick(self, ts, expiry: str, type: str, delta: float) -> float | None:
+    def pick(self, ts, expiry: str, type: str, delta: float, with_delta: bool = False):
+        """Strike whose delta is nearest the target among eligible rows (nearest available, never interpolated).
+        with_delta=True returns (strike, delta actually hit) so callers can log the miss."""
+        none = (None, None) if with_delta else None
         sl = self._slice(ts, expiry, type)
         if sl is None:
-            return None
+            return none
         s, e = sl
         ok = self._eligible(s, e)
         if not ok.any():
-            return None
-        dist = np.where(ok, np.abs(self._delta[s:e] - delta), np.inf)
-        return float(self._strike[s + int(np.argmin(dist))])
+            return none
+        j = s + int(np.argmin(np.where(ok, np.abs(self._delta[s:e] - delta), np.inf)))
+        return (float(self._strike[j]), float(self._delta[j])) if with_delta else float(self._strike[j])
 
     def pick_gamma(self, ts, expiry: str, type: str, gamma: float, spot: float) -> float | None:
         """Out-of-the-money strike (calls above spot, puts below) whose vendor gamma is nearest `gamma`."""
@@ -224,6 +229,8 @@ class ChainStore:
         """Delta pick from own Black-Scholes delta at the IV implied by each mid quote (for days whose vendor
         greeks are missing). T counts to 16:00 on expiry, in years of 365 days."""
         from optbt.pricing.bs import bs_greeks, implied_vol
+        if self.execution_mode == "A_daily_trade_bar":
+            return None  # the mid here is bar n, the execution bar: deltas from it would be same-bar information
         sl = self._slice(ts, expiry, type)
         if sl is None or not np.isfinite(spot):
             return None

@@ -212,7 +212,9 @@ class _Run:
                 g_other = sum(float(lg_.qty) * float(cs_.gamma[cs_.at(i)]) for _, lg_, _, cs_ in picked)
                 k = self.store.pick_gamma(ts, expiry, lg.type, -g_other / float(lg.qty), self.spot[i])
             elif lg.delta is not None:
-                k = self.store.pick(ts, expiry, lg.type, lg.delta)
+                k, d_hit = self.store.pick(ts, expiry, lg.type, lg.delta, with_delta=True)
+                if k is not None:
+                    self.qa.setdefault("delta_miss", []).append(abs(d_hit - lg.delta))
                 if k is None:  # vendor greeks may be missing that day: own IV/delta from the mid quotes
                     day = self.cal_days[i]
                     k = self.store.pick_own_delta(ts, expiry, lg.type, lg.delta, self.spot[i], self.mkt.rate(day),
@@ -567,7 +569,11 @@ class _Run:
             self.qa["parity_resid_n"] = int(len(pr))
         src = self.mkt.spot_source_series.reindex(daily.index)
         self.qa["parity_spot_days"] = int(src.isin(["parity", "parity_legacy"]).sum())
-        meta = dict(data_version=self.store.data_version, market_version=self.mkt.version,
+        miss = np.asarray(self.qa.pop("delta_miss", []), float)  # |delta hit - target| per delta-picked leg
+        self.qa["delta_pick_n"] = int(len(miss))
+        self.qa["delta_miss_median"] = float(np.median(miss)) if len(miss) else np.nan
+        self.qa["delta_miss_max"] = float(miss.max()) if len(miss) else np.nan
+        meta = dict(execution_mode=getattr(self.store, "execution_mode", "C_quotes"),data_version=self.store.data_version, market_version=self.mkt.version,
                     config_hash=self.s.config_hash(), code_version=code_version(), close_at_end=self.close_at_end,
                     clock=self.store.clock, start=str(self.cal[sl][0]) if len(daily) else None,
                     end=str(self.cal[self.i_end]))

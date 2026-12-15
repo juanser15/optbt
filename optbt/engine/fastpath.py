@@ -166,7 +166,7 @@ class _Static(_Run):
         self.opt_value = q @ U.value
         self.notional = U.notional.copy()
         self.events = list(U.events)
-        self.qa.update({k: v for k, v in U.qa.items() if k in ("skipped_rolls", "expiry_settles", "own_delta_picks",
+        self.qa.update({k: v for k, v in U.qa.items() if k in ("skipped_rolls", "expiry_settles", "own_delta_picks", "delta_miss",
                                                                      "early_exercises")})
         self.qa["stale_marks"], self.qa["stub_marks"] = int(U.stale.sum()), int(U.stub.sum())
         fl = [(self.cal[i], "early_exercise_risk", d) for j in range(len(q)) if q[j] < 0 for i, d in U.flags[j]]
