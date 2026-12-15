@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cboe option-index replication on SPY — Databento vs Cboe data</title>
+<meta name="claude:search" content="Research page comparing official Cboe option strategy indices (BuyWrite BXM, PutWrite PUT, 95-110 Collar CLL) with replicas built from SPY options. Tabs per index show a statistics table, growth of one dollar, calendar-year returns and the rolling 12-month gap, for two data sources. Sober light layout with interactive charts.">
+<style>/*__KATEX_CSS__*/</style>
+<script>/*__PLOTLY__*/</script>
+<style>
+:root{--ink:#14213d;--mut:#5b6476;--line:#e3e6ec;--bg:#f7f8fa;--card:#fff;--off:#14213d;--db:#c8892b;--cb:#3f7cac;--pos:#2f7d4f;--neg:#b23a3a}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 "IBM Plex Sans","Segoe UI",system-ui,sans-serif}
+header{padding:28px 40px 18px;background:var(--card);border-bottom:1px solid var(--line)}
+h1{font-size:21px;margin:0 0 4px;font-weight:600;letter-spacing:-.2px}.sub{color:var(--mut);font-size:13px}
+.tag{display:inline-block;font-size:11px;padding:2px 8px;border:1px solid var(--line);border-radius:3px;margin-right:6px;color:var(--mut)}
+nav{display:flex;gap:4px;padding:0 40px;background:var(--card);border-bottom:1px solid var(--line)}
+nav button{border:0;background:none;padding:12px 16px;font:inherit;color:var(--mut);cursor:pointer;border-bottom:2px solid transparent}
+nav button.on{color:var(--ink);border-bottom-color:var(--ink);font-weight:600}
+main{max-width:1180px;margin:0 auto;padding:24px 40px 60px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:4px;padding:18px 20px;margin-bottom:18px}
+.card h2{font-size:14px;margin:0 0 10px;font-weight:600;text-transform:uppercase;letter-spacing:.6px;color:var(--mut)}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{padding:7px 10px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th:first-child,td:first-child{text-align:left}th{font-weight:600;color:var(--mut);font-size:12px}
+.sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:8px;vertical-align:-1px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:18px}.chart{height:360px}.chart.tall{height:420px}
+.concl{border-left:3px solid var(--ink);padding:4px 0 4px 14px;margin:0}
+.method p{margin:6px 0}.note{color:var(--mut);font-size:12px}
+@media(max-width:900px){.grid2{grid-template-columns:1fr}main,header{padding-left:16px;padding-right:16px}}
+</style>
+</head>
+<body>
+<header>
+<h1>Cboe option-index replication with SPY options</h1>
+<div class="sub">Same engine and same rules on two data sources: Databento OPRA daily trade bars (Apr-2013 → Dec-2026) and Cboe 15:30 quotes (Apr-2013 → Aug-2023). Zero transaction costs, as in the indices.</div>
+<div style="margin-top:10px"><span class="tag">Research · internal</span><span class="tag">Proxy: SPY options, PM settlement</span><span class="tag">Official series: cdn.cboe.com</span></div>
+</header>
+<nav id="tabs"></nav>
+<main>
+<div id="view"></div>
+<div class="card method">
+<h2>Method</h2>
+<p>Each index is rebuilt with the generic backtester: roll on the monthly opex session, strike nearest the target moneyness, hold to expiry, settle at the SPY close. Accounts per unit of SPY:</p>
+<p>\[r^{\text{BXM}}_t = r^{\text{SPY TR}}_t + \frac{\text{P\&L}^{\text{short call}}_t}{100\,S_{t_0}},\qquad r^{\text{PUT}}_t = r^{\text{3M T-bill}}_t + \frac{\text{P\&L}^{\text{short put}}_t}{100\,S_{t_0}}\]</p>
+<p>\[r^{\text{CLL}}_t = r^{\text{SPY TR}}_t + \frac{\text{P\&L}^{\,95\%\ \text{put, 3M, quarterly}}_t + \text{P\&L}^{\,110\%\ \text{call, 1M, monthly}}_t}{100\,S_{t_0}}\]</p>
+<p>Tracking error is the annualised standard deviation of the daily return difference: \(\mathrm{TE}=\sqrt{252}\,\sigma\!\left(r^{\text{rep}}_t-r^{\text{idx}}_t\right)\).</p>
+<p class="note">Known structural gaps vs the official indices: SPY options (American, PM-settled) instead of SPX (European, AM SOQ); strike nearest the target instead of Cboe's "just above / just below" rule; Mode A fills at the venue-median daily close of the next session, Mode C at the 15:30 mid. Trades count option orders (rolls and opens), not expiries.</p>
+</div>
+</main>
+<script>
+const P=/*__DATA__*/null;
+const C={off:"#14213d",databento:"#c8892b",cboe:"#3f7cac"};
+const pct=(x,d=1)=>x==null?"–":(100*x).toFixed(d)+"%";
+const font={family:'"IBM Plex Sans","Segoe UI",system-ui,sans-serif',size:12,color:"#14213d"};
+const base={margin:{l:56,r:16,t:8,b:36},paper_bgcolor:"#fff",plot_bgcolor:"#fff",font,hovermode:"x unified",
+  legend:{orientation:"h",y:1.12,x:0},xaxis:{gridcolor:"#eef0f4",linecolor:"#cfd4dc"},yaxis:{gridcolor:"#eef0f4",zerolinecolor:"#cfd4dc"}};
+const cfg={displayModeBar:false,responsive:true};
+function tab(idx){
+  document.querySelectorAll("nav button").forEach(b=>b.classList.toggle("on",b.dataset.i===idx));
+  const d=P[idx], B=d.blocks, db=B.find(b=>b.lab==="databento"), cb=B.find(b=>b.lab==="cboe");
+  let rows="";
+  for(const b of B){
+    rows+=`<tr><td><span class="sw" style="background:${C.off}"></span>Official ${idx} · ${b.first} → ${b.last}</td><td>${pct(b.off.cagr)}</td><td>${b.off.sharpe.toFixed(2)}</td><td>${pct(b.off.vol)}</td><td>${pct(b.off.max_dd)}</td><td>–</td><td></td><td></td></tr>`;
+    rows+=`<tr><td><span class="sw" style="background:${C[b.lab]}"></span>${b.label}</td><td>${pct(b.rep.cagr)}</td><td>${b.rep.sharpe.toFixed(2)}</td><td>${pct(b.rep.vol)}</td><td>${pct(b.rep.max_dd)}</td><td>${b.trades}</td><td>${b.corr_d.toFixed(3)} / ${b.corr_m.toFixed(3)}</td><td>${pct(b.te)}</td></tr>`;
+  }
+  document.getElementById("view").innerHTML=`
+  <div class="card"><h2>${d.name}</h2>
+   <table><thead><tr><th>Series · window</th><th>CAGR</th><th>Sharpe</th><th>Vol</th><th>Max DD</th><th>Trades</th><th>Corr d / m</th><th>TE</th></tr></thead><tbody>${rows}</tbody></table>
+   <p class="note">Sharpe on total returns (not excess). Official statistics are recomputed on each replica's own window, so each pair is like for like.</p></div>
+  <div class="card"><h2>Growth of $1 — log scale</h2><div id="g" class="chart tall"></div></div>
+  <div class="grid2">
+   <div class="card"><h2>Calendar-year returns</h2><div id="y" class="chart"></div></div>
+   <div class="card"><h2>Rolling 12-month return gap (replica − official)</h2><div id="r" class="chart"></div></div>
+  </div>
+  ${d.concl?`<div class="card"><h2>Conclusion</h2><p class="concl">${d.concl}</p></div>`:""}`;
+  const g=[{x:db.dates,y:db.off_eq,name:"Official "+idx,line:{color:C.off,width:2}}];
+  for(const b of B) g.push({x:b.dates,y:b.rep_eq.map((v,i)=>v*(b.lab==="cboe"?1:1)),name:b.label,line:{color:C[b.lab],width:1.6,dash:b.lab==="cboe"?"dot":"solid"}});
+  Plotly.newPlot("g",g,{...base,yaxis:{...base.yaxis,type:"log",tickformat:".2f"},hovermode:"x unified"},cfg);
+  const y=[{x:db.years,y:db.yr_off,name:"Official",type:"bar",marker:{color:C.off}}];
+  for(const b of B) y.push({x:b.years,y:b.yr_rep,name:b.lab==="databento"?"Databento":"Cboe quotes",type:"bar",marker:{color:C[b.lab]}});
+  Plotly.newPlot("y",y,{...base,barmode:"group",bargap:.25,xaxis:{...base.xaxis,type:"category"},yaxis:{...base.yaxis,tickformat:".0%"},hovermode:"x unified"},cfg);
+  const r=B.map(b=>({x:b.dates,y:b.diff12,name:b.lab==="databento"?"Databento":"Cboe quotes",line:{color:C[b.lab],width:1.4}}));
+  Plotly.newPlot("r",r,{...base,yaxis:{...base.yaxis,tickformat:".1%"}},cfg);
+}
+const nav=document.getElementById("tabs");
+Object.keys(P).forEach((k,i)=>{const b=document.createElement("button");b.textContent=k;b.dataset.i=k;b.onclick=()=>tab(k);nav.appendChild(b)});
+tab(Object.keys(P)[0]);
+</script>
+</body>
+</html>
