@@ -76,6 +76,9 @@ def unsupported(s: Strategy) -> list[str]:
     return out
 
 
+# cash-settled European index options: no early exercise or assignment
+EUROPEAN_ROOTS = frozenset({"SPX", "SPXW", "XSP", "NDX", "NDXP", "RUT", "RUTW", "VIX", "VIXW", "DJX", "OEX_EU", "MXEF", "MXEA"})
+
 EVENT_ORDER = ("skip_roll", "roll_moved", "expiry_settle", "early_exercise", "keep", "own_delta_pick", "roll", "trigger",
                "exit",
                "restrike_skipped",
@@ -341,7 +344,7 @@ class _Run:
         return v, out
 
     def flags(self, book: Book, i: int, closing: bool = False) -> None:
-        if book.settled:
+        if book.settled or self.s.underlying.upper() in EUROPEAN_ROOTS:
             return
         for p in book.legs:
             if p.exercised:
@@ -455,7 +458,7 @@ class _Run:
                     self.opt_cost[i0] += self.trade(book, i0, -1, "close")
                 self.book = book = None
                 if new is None:
-                    self.event(i0, "skip_roll", self.open_fail or f"no expiry for the tenor rule at {self.cal[i0]}")
+                    self.event(i0, "skip_roll", getattr(self, "open_fail", "") or f"no expiry for the tenor rule at {self.cal[i0]}")
                     self.qa["skipped_rolls"] += 1
                     self.book_delta[i0] = 0.0  # flat: the hedge unwinds at its next rebalance
                     self.opt_value[i0] = 0.0
@@ -483,7 +486,7 @@ class _Run:
                     continue
                 v = book.value(i)
                 v_after = v
-                if i < i1 and (i + 1) in self.div_at:
+                if i < i1 and (i + 1) in self.div_at and self.s.underlying.upper() not in EUROPEAN_ROOTS:
                     v, v_after = self.exercise_calls(book, i, v)
                 self.opt_pnl[i] += v - v_prev
                 v = v_after

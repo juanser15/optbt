@@ -61,7 +61,12 @@ def _greeks(cb: pd.DataFrame, spot_close: pd.Series, rate, qyield) -> pd.DataFra
 def bar_chain(bars: pd.DataFrame, spot_close: pd.Series, rate, qyield, costs: BandCosts = BandCosts(),
               root: str = "SPY", oi: pd.DataFrame | None = None) -> pd.DataFrame:
     """Mapped venue bars (ts_event, symbol, publisher_id, close, volume) -> canonical chain rows (see module doc)."""
-    cb = consolidate(bars)
+    return consolidated_chain(consolidate(bars), spot_close, rate, qyield, costs, root, oi)
+
+
+def consolidated_chain(cb: pd.DataFrame, spot_close: pd.Series, rate, qyield, costs: BandCosts = BandCosts(),
+                       root: str = "SPY", oi: pd.DataFrame | None = None) -> pd.DataFrame:
+    """Already-consolidated bars (day, root, expiry, type, strike, ref, lo, hi, volume, venues) -> chain rows."""
     cb = cb[cb["root"] == root]
     days = pd.DatetimeIndex(sorted(cb["day"].unique()))
     nxt = pd.Series(days[1:], index=days[:-1])

@@ -204,7 +204,7 @@ class Workspace:
         return out.name
 
 
-def create_app(ws: Workspace, data=None):
+def create_app(ws: Workspace, data=None, rv=None):
     from fastapi import FastAPI, HTTPException
     from fastapi.responses import FileResponse, JSONResponse
     from fastapi.staticfiles import StaticFiles
@@ -265,16 +265,53 @@ def create_app(ws: Workspace, data=None):
             except KeyError:
                 raise HTTPException(status_code=404, detail="unknown job") from None
 
+    @app.get("/api/rv/info")
+    def rv_info():
+        if rv is None:
+            return {"enabled": False}
+        return {"enabled": True, **rv.info()}
+
+    if rv is not None:
+        @app.post("/api/rv/run")
+        def rv_run(req: dict):
+            try:
+                return rv.start(req)
+            except (ValueError, KeyError, TypeError) as e:
+                raise HTTPException(status_code=400, detail=str(e)) from None
+
+        @app.get("/api/rv/jobs/{jid}")
+        def rv_job(jid: str):
+            try:
+                return rv.job(jid)
+            except KeyError:
+                raise HTTPException(status_code=404, detail="unknown job") from None
+
+        @app.get("/api/rv/runs")
+        def rv_runs():
+            return rv.list_runs()
+
+        @app.get("/api/rv/runs/{run_id}")
+        def rv_one(run_id: str):
+            try:
+                return rv.result(run_id)
+            except KeyError:
+                raise HTTPException(status_code=404, detail="unknown run") from None
+
     app.mount("/reports", StaticFiles(directory=str(ws.reports_dir)), name="reports")
     app.mount("/static", StaticFiles(directory=str(STATIC)), name="static")
     return app
 
 
 def serve(stores: dict[str, str], runs_dir: str, reports_dir: str, host: str = "127.0.0.1", port: int = 8765,
-          data_dir: str | None = None):
+          data_dir: str | None = None, multi: str | None = None, rv_runs: str = "runs/rv",
+          cost_table: str | None = None):
     import uvicorn
 
     from optbt.web.data_jobs import DataLoader
     ws = Workspace(stores, runs_dir, reports_dir)
     dl = DataLoader(ws, data_dir) if data_dir else None
-    uvicorn.run(create_app(ws, dl), host=host, port=port, log_level="warning")
+    rv = None
+    if multi:
+        from optbt.web.rv_api import RVWorkspace
+        rv = RVWorkspace(multi, rv_runs, cost_table or str(Path(multi) / "costs_2026.parquet"))
+    uvicorn.run(create_app(ws, dl, rv), host=host, port=port, log_level="warning")

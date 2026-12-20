@@ -47,7 +47,9 @@ class _Static(_Run):
         unit_qty = [1.0] * L
         R = self.rolls()
         held = None  # (book, i_last) of the open book
-        div_idx = np.array(sorted(self.div_at), dtype=np.int64)
+        from optbt.engine.loop import EUROPEAN_ROOTS
+        european = self.s.underlying.upper() in EUROPEAN_ROOTS  # cash-settled index options: no early exercise
+        div_idx = np.array([] if european else sorted(self.div_at), dtype=np.int64)
 
         def ucost(spr):
             return 100.0 * sf * (spr if np.isfinite(spr) else 0.0) + pc
@@ -122,7 +124,7 @@ class _Static(_Run):
                     xs = (div_idx - 1)[(div_idx - 1 >= i0) & (div_idx - 1 <= min(end, i1 - 1))]
                     flags[j] += [(int(x), f"short ITM call {p.strike:g} {p.expiry} held over ex-div")
                                  for x in xs[self.spot[xs] > p.strike]]
-                if p.type == "P":
+                if p.type == "P" and not european:
                     dte = (pd.Timestamp(book.expiry) - self.cal_days[i0:last_marked + 1]).days.values
                     hit = np.flatnonzero((dte <= 7) & (p.strike > 1.05 * self.spot[i0:last_marked + 1])) + i0
                     flags[j] += [(int(i), f"short deep ITM put {p.strike:g} {p.expiry} near expiry") for i in hit]
@@ -173,9 +175,9 @@ class _Static(_Run):
         br = [(self.cal[i], "stale_breach", d) for j in range(len(q)) for i, n, d in U.extra["breaches"][j]
               if n > self.s.max_stale]
         self.qa["staleness_breaches"] = len(br)
+        self.qa["early_exercise_flags"] = len(fl)  # exercise flags only; stale breaches are counted above
         fl = fl + br
         self.events = sorted(self.events + fl, key=lambda e: (pd.Timestamp(e[0]) if pd.notna(e[0]) else pd.Timestamp.min))
-        self.qa["early_exercise_flags"] = len(fl)
         sf = self.s.costs.spread_frac
         T = U.extra.get("trades_arr")
         if T is None:

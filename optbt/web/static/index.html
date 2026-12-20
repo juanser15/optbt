@@ -51,12 +51,21 @@ table.runs tr:hover td{background:#f8fafc}
 .muted{color:var(--muted)}
 .ev{font-size:12px;color:var(--muted);margin:-4px 0 10px}
 .ev b{color:var(--ink);font-weight:600}
+table.years th,table.years td{text-align:center!important}
+.tabs{display:flex;gap:4px;margin-left:18px}
+.tabs button{border:none;background:none;padding:7px 12px;border-bottom:2px solid transparent;border-radius:0;color:var(--muted);font-weight:600}
+.tabs button.on{color:var(--ink);border-bottom-color:var(--acc)}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:4px 8px;align-items:center}
+.kv label{white-space:nowrap}
+.desc{font-size:12px;color:var(--muted);margin:4px 0 10px;line-height:1.45}
 .flex{display:flex;gap:8px;align-items:center;justify-content:space-between;margin-bottom:8px}
 </style>
 </head>
 <body>
-<header><h1>optbt</h1><span class="sub">options backtester · local</span><span class="sub" id="storesInfo"></span></header>
-<main>
+<header><h1>optbt</h1><span class="sub">options backtester · local</span>
+<nav class="tabs"><button id="tSys" class="on">Systematic</button><button id="tRV">Signals &amp; RV</button></nav>
+<span class="sub" id="storesInfo"></span></header>
+<main id="paneSys">
 <section>
 <div class="card" id="dataCard" style="margin-bottom:16px;display:none">
   <h2>Load data</h2>
@@ -309,6 +318,130 @@ async function init(){
   if(RUNS.length&&!sel.size){sel.add(RUNS[0].id);table();plot();kpis(RUNS[0])}
 }
 init();
+</script>
+
+<main id="paneRV" style="display:none">
+<section>
+<div class="card">
+  <h2>Signal / relative-value strategy</h2>
+  <div id="rvOff" class="err" style="display:none">This tab needs the multi-asset data: start with <code>--multi /path/to/eqopt</code>.</div>
+  <div class="sec row"><label>Strategy</label><select id="rvStrat" style="flex:1"></select></div>
+  <div class="desc" id="rvDesc"></div>
+  <div class="sec"><h3>Parameters</h3><div class="kv" id="rvParams"></div>
+    <div class="muted" style="font-size:11px;margin-top:6px" id="rvRootsHint"></div></div>
+  <div class="sec"><h3>Data &amp; account</h3>
+    <div class="row"><label>From</label><input type="date" id="rvStart" value="2013-06-01"><label>to</label><input type="date" id="rvEnd" value="2021-09-30"></div>
+    <div class="row"><label>NAV $</label><input type="number" id="rvNav" value="1000000" style="width:110px"><label>Delta hedge</label><select id="rvHedge"><option value="1">daily, per underlying</option><option value="0">none</option></select></div>
+  </div>
+  <div class="sec"><h3>Costs</h3>
+    <div class="row"><label>Spreads</label><select id="rvCm"><option value="table">2026 quotes, per name</option><option value="flat">flat by delta bucket</option></select><label>× scale</label><input type="number" id="rvScale" value="1" step="0.25" min="0"></div>
+    <div class="row" id="rvFlat" style="display:none"><label>half-spread body</label><input type="number" id="rvBody" value="0.02" step="0.005"><label>shoulder</label><input type="number" id="rvSh" value="0.04" step="0.005"><label>wing</label><input type="number" id="rvWing" value="0.08" step="0.005"></div>
+    <div class="row"><label>$/contract</label><input type="number" id="rvComm" value="0.65" step="0.05"><label>hedge bp</label><input type="number" id="rvHbp" value="1" step="0.5"></div>
+  </div>
+  <div class="row"><input id="rvName" class="w" placeholder="Run name" style="flex:1"><button class="primary" id="rvRun">Run</button></div>
+  <div class="muted" id="rvState" style="margin-top:6px"></div>
+  <div class="err" id="rvErr"></div>
+  <div class="desc" style="margin-top:10px">Decide at the close of t with data up to t, fill at the close of t+1. Prices are daily
+  trade bars (median venue close); a contract with no trade is filled the next session. Returns are excess over cash.</div>
+</div>
+</section>
+<section>
+  <div class="kpis" id="rvKpis"></div>
+  <div class="ev" id="rvEv"></div>
+  <div class="card" style="margin-bottom:12px">
+    <h2>Equity (growth of $1) and drawdown</h2>
+    <div id="rvEq" class="chart"></div><div id="rvDd" class="chart small"></div>
+  </div>
+  <div class="card" style="margin-bottom:12px">
+    <h2>Cumulative P&amp;L by leg (net of costs) and hedge</h2><div id="rvTags" class="chart"></div>
+    <h2 style="margin-top:10px">Net vega by underlying ($ per vol point)</h2><div id="rvVega" class="chart small"></div>
+  </div>
+  <div class="card" style="margin-bottom:12px;overflow-x:auto">
+    <h2>Calendar-year returns</h2><div id="rvYears"></div>
+  </div>
+  <div class="card" style="overflow-x:auto;margin-bottom:12px">
+    <div class="flex"><h2 style="margin:0">Runs <span class="pill" id="rvN">0</span></h2><span class="muted">click a run to show it · tick to overlay equity</span></div>
+    <table class="runs"><thead><tr><th></th><th>Run</th><th>Strategy</th><th>CAGR</th><th>Sharpe</th><th>Vol</th><th>Max DD</th><th>Trades</th></tr></thead><tbody id="rvRuns"></tbody></table>
+  </div>
+  <div class="card" style="overflow-x:auto">
+    <h2>Last trades</h2>
+    <table class="runs"><thead><tr><th>Day</th><th>Kind</th><th>Leg</th><th>Contract</th><th>Qty</th><th>Price</th><th>Cost</th></tr></thead><tbody id="rvTrades"></tbody></table>
+  </div>
+</section>
+</main>
+<script>
+(function(){
+const $=id=>document.getElementById(id);
+const pct=x=>x==null?'—':(100*x).toFixed(1)+'%', num=(x,d=2)=>x==null?'—':Number(x).toFixed(d);
+const PAL=['#257de0','#c9522b','#00875a','#8a5cd1','#d19a00','#2a9d8f','#e76f51','#6c757d'];
+const LAY={margin:{l:52,r:12,t:6,b:28},paper_bgcolor:'#fff',plot_bgcolor:'#fff',font:{size:11,color:'#1f2328'},
+  xaxis:{gridcolor:'#f0f2f4'},yaxis:{gridcolor:'#f0f2f4',zerolinecolor:'#d0d5da'},legend:{orientation:'h',y:1.12},hovermode:'x unified'};
+const CFG={displayModeBar:false,responsive:true};
+let INFO=null, overlay=new Set(), cache={};
+$('tSys').onclick=()=>{$('paneSys').style.display='';$('paneRV').style.display='none';$('tSys').classList.add('on');$('tRV').classList.remove('on');};
+$('tRV').onclick=()=>{$('paneSys').style.display='none';$('paneRV').style.display='';$('tRV').classList.add('on');$('tSys').classList.remove('on');
+  if(!INFO)init(); window.dispatchEvent(new Event('resize'));};
+$('rvCm').onchange=()=>{$('rvFlat').style.display=$('rvCm').value==='flat'?'':'none'};
+async function init(){
+  const r=await fetch('/api/rv/info'); INFO=await r.json();
+  if(!INFO.enabled){$('rvOff').style.display='';$('rvRun').disabled=true;return;}
+  $('rvStrat').innerHTML=INFO.strategies.map(s=>`<option value="${s.key}">${s.title}</option>`).join('');
+  $('rvStrat').onchange=renderParams; renderParams();
+  $('rvRootsHint').textContent=`Underlyings: any of the ${INFO.roots.length} most traded names in the OPRA bars (${INFO.coverage.first} to ${INFO.coverage.last}), e.g. ${INFO.roots.slice(0,14).join(', ')}.`;
+  if(!INFO.cost_table){$('rvCm').value='flat';$('rvFlat').style.display='';}
+  loadRuns();
+}
+function renderParams(){
+  const s=INFO.strategies.find(x=>x.key===$('rvStrat').value);
+  $('rvDesc').textContent=s.description+(s.kind==='rv'?'  [relative value]':'  [signal]');
+  $('rvParams').innerHTML=Object.entries(s.params).map(([k,p])=>{
+    const v=Array.isArray(p.default)?p.default.join(','):p.default;
+    const t=typeof p.default==='number'?'number':'text';
+    return `<label title="${p.help}">${k}</label><input data-k="${k}" data-arr="${Array.isArray(p.default)}" type="${t}" step="any" value="${v}" title="${p.help}">`;}).join('');
+}
+function params(){const o={};document.querySelectorAll('#rvParams input').forEach(i=>{
+  o[i.dataset.k]=i.dataset.arr==='true'?i.value.split(',').map(x=>x.trim().toUpperCase()).filter(Boolean):(i.type==='number'?Number(i.value):i.value.trim().toUpperCase())});return o;}
+$('rvRun').onclick=async()=>{
+  $('rvErr').textContent='';$('rvRun').disabled=true;
+  const body={strategy:$('rvStrat').value,params:params(),start:$('rvStart').value,end:$('rvEnd').value,nav:Number($('rvNav').value),
+    hedge:$('rvHedge').value==='1',name:$('rvName').value||$('rvStrat').value,
+    costs:{model:$('rvCm').value,scale:Number($('rvScale').value),body:Number($('rvBody').value),shoulder:Number($('rvSh').value),
+      wing:Number($('rvWing').value),commission:Number($('rvComm').value),hedge_bp:Number($('rvHbp').value)}};
+  try{
+    const r=await fetch('/api/rv/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    let j=await r.json(); if(!r.ok)throw new Error(j.detail||JSON.stringify(j));
+    const t0=Date.now();
+    while(j.status==='running'){$('rvState').textContent=`${j.stage} · ${Math.round((Date.now()-t0)/1000)} s`;
+      await new Promise(z=>setTimeout(z,1500)); j=await (await fetch('/api/rv/jobs/'+j.id)).json();}
+    if(j.status==='error')throw new Error(j.error);
+    $('rvState').textContent='saved as '+j.run_id; await loadRuns(); show(j.run_id);
+  }catch(e){$('rvErr').textContent=String(e.message||e);$('rvState').textContent='';}
+  $('rvRun').disabled=false;
+};
+async function get(id){if(!cache[id])cache[id]=await (await fetch('/api/rv/runs/'+id)).json();return cache[id];}
+async function loadRuns(){
+  const rs=await (await fetch('/api/rv/runs')).json(); $('rvN').textContent=rs.length;
+  $('rvRuns').innerHTML=rs.map(r=>`<tr data-id="${r.id}" style="cursor:pointer"><td><input type="checkbox" data-o="${r.id}" ${overlay.has(r.id)?'checked':''}></td>
+   <td>${r.id}</td><td>${r.strategy} <span class="muted">${r.roots.join('/')}</span></td><td>${pct(r.cagr)}</td><td>${num(r.sharpe)}</td><td>${pct(r.vol)}</td><td>${pct(r.max_dd)}</td><td>${r.trades??'—'}</td></tr>`).join('');
+  document.querySelectorAll('#rvRuns tr').forEach(tr=>tr.onclick=e=>{if(e.target.dataset.o)return;show(tr.dataset.id)});
+  document.querySelectorAll('#rvRuns input[data-o]').forEach(c=>c.onchange=()=>{c.checked?overlay.add(c.dataset.o):overlay.delete(c.dataset.o);if(window._cur)show(window._cur)});
+}
+async function show(id){
+  window._cur=id; const R=await get(id), s=R.summary;
+  const K=[['CAGR',pct(s.cagr)],['Sharpe',num(s.sharpe)],['Volatility',pct(s.vol)],['Max drawdown',pct(s.max_dd)],['Trades',s.trades??'—'],['Costs paid','$'+Math.round(s.total_costs||0).toLocaleString()]];
+  $('rvKpis').innerHTML=K.map(([l,v])=>`<div class="kpi"><div class="l">${l}</div><div class="v">${v}</div></div>`).join('');
+  $('rvEv').innerHTML=`<b>${R.id}</b> · ${R.spec.strategy} on ${R.spec.roots.join(', ')} · ${R.days[0]} to ${R.days[R.days.length-1]} · options P&L $${Math.round(s.pnl_options).toLocaleString()}, hedge $${Math.round(s.pnl_hedge).toLocaleString()}, costs $${Math.round(s.total_costs).toLocaleString()}`+(s.notes&&s.notes.length?` · ${s.notes.length} data notes`:'');
+  const tr=[{x:R.days,y:R.equity,name:R.id,line:{color:PAL[0],width:1.6}}]; let i=1;
+  for(const o of overlay){if(o===id)continue;const O=await get(o);tr.push({x:O.days,y:O.equity,name:o,line:{color:PAL[i++%PAL.length],width:1.2}});}
+  Plotly.react('rvEq',tr,{...LAY,yaxis:{...LAY.yaxis,tickformat:'.2f'}},CFG);
+  Plotly.react('rvDd',[{x:R.days,y:R.drawdown,fill:'tozeroy',line:{color:'#c9522b',width:1},name:'drawdown'}],{...LAY,yaxis:{...LAY.yaxis,tickformat:'.0%'},showlegend:false},CFG);
+  Plotly.react('rvTags',Object.entries(R.tags).map(([k,v],j)=>({x:R.days,y:v,name:k||'(untagged)',line:{width:1.4,color:PAL[j%PAL.length],dash:k.startsWith('hedge')?'dot':'solid'}})),{...LAY,yaxis:{...LAY.yaxis,tickprefix:'$'}},CFG);
+  Plotly.react('rvVega',Object.entries(R.vega).map(([k,v],j)=>({x:R.days,y:v,name:k,line:{width:1.2,color:PAL[j%PAL.length]}})),{...LAY,yaxis:{...LAY.yaxis,tickprefix:'$'}},CFG);
+  const ys=Object.entries(R.annual);
+  $('rvYears').innerHTML=`<table class="runs years"><tr>${ys.map(([y])=>`<th>${y}</th>`).join('')}</tr><tr>${ys.map(([,v])=>`<td style="color:${v<0?'var(--bad)':'var(--good)'}">${pct(v)}</td>`).join('')}</tr></table>`;
+  $('rvTrades').innerHTML=R.trades.slice(-60).reverse().map(t=>`<tr><td>${t.day}</td><td>${t.kind}</td><td>${t.tag}</td><td>${t.root} ${t.expiry} ${t.type} ${t.strike}</td><td>${num(t.qty,0)}</td><td>${num(t.price)}</td><td>${num(t.cost)}</td></tr>`).join('');
+}
+})();
 </script>
 </body>
 </html>

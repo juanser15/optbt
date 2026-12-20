@@ -2,7 +2,7 @@
 
 A strategy is any object with `roots` (list of underlyings) and `on_close(ctx) -> list[Leg] | None`, where None keeps
 the current targets and [] goes flat. It must use only `ctx` (today's close) and its own stored history.
-Sizing is in vega: `vega_bp` = dollars of vega per vol point per leg as a fraction of NAV (5 bp of $1M = $500/vol pt).
+Sizing is in vega: `vega_bp` = dollars of vega per vol point per leg as a fraction of NAV (20 bp of $1M = $2,000 per vol point).
 """
 from __future__ import annotations
 
@@ -77,7 +77,7 @@ class CrossAssetVolRV(_Base):
                    "|z| < z_out: flat. Straddles roll when DTE < roll_dte. Delta-hedged by the engine.")
     params = dict(roots=(["QQQ", "SPY"], "two underlyings A,B"), dte=(30, "target calendar DTE"),
                   lookback=(126, "z-score window, sessions"), z_in=(1.0, "entry |z|"), z_out=(0.25, "exit |z|"),
-                  roll_dte=(10, "roll when DTE below"), vega_bp=(5.0, "vega per leg, bp of NAV per vol point"))
+                  roll_dte=(10, "roll when DTE below"), vega_bp=(20.0, "vega per leg, bp of NAV per vol point"))
 
     def __init__(self, **kw):
         super().__init__(**kw)
@@ -122,7 +122,7 @@ class TermStructureRV(_Base):
                    "Rolls when the front DTE < roll_dte. Delta-hedged by the engine.")
     params = dict(root=("SPY", "underlying"), front_dte=(30, "front DTE"), back_dte=(91, "back DTE"),
                   lookback=(126, "z-score window"), z_in=(1.0, "entry |z|"), z_out=(0.25, "exit |z|"),
-                  roll_dte=(10, "roll when front DTE below"), vega_bp=(5.0, "vega per leg, bp of NAV per vol point"))
+                  roll_dte=(10, "roll when front DTE below"), vega_bp=(20.0, "vega per leg, bp of NAV per vol point"))
 
     def __init__(self, **kw):
         super().__init__(**kw)
@@ -166,7 +166,7 @@ class VRPShortStraddle(_Base):
                    "exit; roll when DTE < roll_dte. Delta-hedged by the engine.")
     params = dict(root=("SPY", "underlying"), dte=(30, "target DTE"), rv_window=(20, "realized-vol window"),
                   entry=(4.0, "enter when IV - RV above (vol pts)"), exit=(0.0, "exit when below (vol pts)"),
-                  roll_dte=(10, "roll when DTE below"), vega_bp=(5.0, "vega, bp of NAV per vol point"))
+                  roll_dte=(10, "roll when DTE below"), vega_bp=(20.0, "vega, bp of NAV per vol point"))
 
     def __init__(self, **kw):
         super().__init__(**kw)
