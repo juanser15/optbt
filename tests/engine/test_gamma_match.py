@@ -32,6 +32,10 @@ def test_gamma_match_validation():
 
 
 def test_existing_config_hashes_are_unchanged():
+    import pytest
+    from pathlib import Path
+    if not Path("store/underlying=SPY/clock=daily").exists():
+        pytest.skip("needs the local Cboe SPY daily store")
     from optbt.research.registry import REGISTRY, Registry
     t = Registry(REGISTRY).table()
     row = t[(t.name == "small_put_1m_d35-v5") & (t.status == "pending")].iloc[0]

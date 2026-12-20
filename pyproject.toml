@@ -7,7 +7,7 @@ name = "optbt"
 version = "0.1.0"
 description = "Options backtester for own research"
 requires-python = ">=3.11"
-dependencies = ["numpy", "pandas", "pyarrow", "duckdb", "numba", "scipy"]
+dependencies = ["numpy", "pandas>=2.2,<3", "pyarrow", "duckdb", "numba", "scipy"]
 
 [project.optional-dependencies]
 test = ["pytest", "httpx"]
