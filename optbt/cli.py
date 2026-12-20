@@ -143,6 +143,8 @@ def _cmd_web(a) -> int:
             name, path = Path(x).name, x
         stores[name] = path
     print(f"optbt web on http://{a.host}:{a.port}  stores: {stores}")
+    for f in a.rv_plugin:
+        runpy.run_path(f)
     serve(stores, a.runs, a.reports, host=a.host, port=a.port, data_dir=a.data, multi=a.multi, rv_runs=a.rv_runs,
           cost_table=a.cost_table)
     return 0
@@ -180,6 +182,8 @@ def main(argv=None) -> int:
     wb.add_argument("--data", help="folder for on-demand loads ('Cargar datos'); stores built there are listed")
     wb.add_argument("--multi", help="folder with month/bars_*.parquet and prep/fwd_*.parquet: enables the Signals & RV tab")
     wb.add_argument("--rv-runs", default="runs/rv")
+    wb.add_argument("--rv-plugin", action="append", default=[],
+                    help="python file whose strategies use @optbt.rv.strategies.register (repeatable)")
     wb.add_argument("--cost-table", help="half-spread table by root (default <multi>/costs_2026.parquet)")
     wb.add_argument("--runs", default="runs/web")
     wb.add_argument("--reports", default="reports/web")
