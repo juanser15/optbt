@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 import time
+from array import array
 from pathlib import Path
 
 import numpy as np
@@ -29,14 +30,40 @@ def sha256(p: str) -> str:
     return h.hexdigest()
 
 
-def mapping(store) -> pd.DataFrame:
-    rows = []
+def mapping(store, max_dte: int) -> pd.DataFrame:
+    """instrument_id valid over [start, end) -> contract fields, parsed from the OSI symbol bytes (no per-row Python
+    objects are kept: a 2025-26 month maps several million symbols)."""
+    ids, st, en, sy = array("I"), array("i"), array("i"), bytearray()
+    dates: dict = {}
+
+    def dn(d) -> int:
+        if d not in dates:
+            dates[d] = int(np.datetime64(d, "D").astype(int))
+        return dates[d]
+
     for sym, ivs in store.metadata.mappings.items():
         if len(sym) != 21 or sym[:6].strip()[-1:].isdigit():
             continue
+        raw = sym.encode("ascii")
         for iv in ivs:
-            rows.append((int(iv["symbol"]), np.datetime64(iv["start_date"]), np.datetime64(iv["end_date"]), sym))
-    return pd.DataFrame(rows, columns=["instrument_id", "start", "end", "symbol"])
+            ids.append(int(iv["symbol"])); st.append(dn(iv["start_date"])); en.append(dn(iv["end_date"]))
+            sy += raw
+    B = np.frombuffer(bytes(sy), np.uint8).reshape(-1, 21)
+    del sy
+    st, en = np.array(st, np.int32), np.array(en, np.int32)
+    dg = (B[:, 6:12] - 48).astype(np.int32)
+    ymd = (2000 + dg[:, 0] * 10 + dg[:, 1], dg[:, 2] * 10 + dg[:, 3], dg[:, 4] * 10 + dg[:, 5])
+    exp = ((ymd[0] - 1970).astype("datetime64[Y]").astype("datetime64[M]") + (ymd[1] - 1)).astype("datetime64[D]") + (ymd[2] - 1)
+    e = exp.astype(np.int64)
+    ok = (e > st) & (e - en < max_dte)
+    k = (B[ok, 13:21] - 48).astype(np.int64) @ (10 ** np.arange(7, -1, -1))
+    root = pd.Series(np.ascontiguousarray(B[ok, :6]).view("S6").ravel()).astype("category")
+    root = root.cat.rename_categories([c.decode().strip() for c in root.cat.categories])
+    D = lambda x: x.astype("datetime64[D]").astype("datetime64[ns]")
+    return pd.DataFrame({"instrument_id": np.array(ids, np.uint32)[ok], "start": D(st[ok].astype(np.int64)),
+                         "end": D(en[ok].astype(np.int64)), "expiry": exp[ok].astype("datetime64[ns]"),
+                         "type": pd.Categorical.from_codes((B[ok, 12] == 80).astype(np.int8), ["C", "P"]),
+                         "strike": k / 1000.0, "root": root.array})
 
 
 def main(argv=None):
@@ -56,7 +83,7 @@ def main(argv=None):
     if sha256(a.raw) != a.sha:
         raise SystemExit(f"{a.raw}: sha256 mismatch")
     store = db.DBNStore.from_file(a.raw)
-    mp = mapping(store)
+    mp = mapping(store, a.max_dte)
     # the file is sorted by session: aggregate each session as soon as the next one starts, so memory stays at ~1 day
     done, buf, n, last = [], [], 0, None
 
@@ -85,11 +112,6 @@ def main(argv=None):
     agg = pd.concat(done, ignore_index=True)
     del done, buf
     mp = mp[mp["instrument_id"].isin(agg["instrument_id"].unique())]
-    s = mp["symbol"]                      # parse each symbol once, with compact dtypes, before joining the bars
-    mp = pd.DataFrame({"instrument_id": mp["instrument_id"].astype(np.uint32), "start": mp["start"], "end": mp["end"],
-                       "expiry": pd.to_datetime("20" + s.str[6:12], format="%Y%m%d"),
-                       "type": s.str[12].astype("category"), "strike": s.str[13:].astype(int) / 1000.0,
-                       "root": s.str[:6].str.strip().astype("category")})
     agg = agg.merge(mp, on="instrument_id", how="inner")
     agg = agg[(agg["day"] >= agg["start"]) & (agg["day"] < agg["end"])]
     dte = (agg["expiry"] - agg["day"]).dt.days
