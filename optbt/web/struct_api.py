@@ -85,6 +85,8 @@ class StructWorkspace:
                     j["stage"] = "finding the calmest stretch"
                     a, b, v = calmest(s, int(req["calmest"]))
                     note = [f"calmest {int(req['calmest'])}-day stretch by intraday range: {a.date()} to {b.date()}, average range {v:.2%}. Picked with hindsight."]
+                if s.kind == "hour" and spec.dte == 0 and (spec.take_profit or spec.stop_loss or spec.touch):
+                    note.append("Warning: same-day exits checked only once an hour. Do not trust this result; use the 1-minute data.")
                 r = E.run_structure(spec, s, a, b, nav, lambda k, n: j.update(stage=f"day {k} of {n}"))
             if r.trades.empty:
                 raise ValueError("no trades. " + "; ".join(r.notes[:4]))
