@@ -65,7 +65,7 @@ table.years th,table.years td{text-align:center!important}
 <header><h1>optbt</h1><span class="sub">options backtester · local</span>
 <nav class="tabs"><button id="tSys" class="on">Systematic</button><button id="tRV">Signals &amp; RV</button></nav>
 <span class="sub" id="storesInfo"></span></header>
-<div id="subBar" style="max-width:1500px;margin:0 auto;padding:14px 20px 0;display:flex;gap:8px"><button id="gD" class="primary">Daily data</button><button id="gI">Intraday &amp; weekly</button></div>
+<div id="subBar" style="max-width:1500px;margin:0 auto;padding:14px 20px 0;display:flex;gap:8px"><button id="gD" class="primary">Daily data</button><button id="gI">Intraday &amp; weekly</button><button id="gP">Portfolio</button></div>
 <main id="paneSys">
 <section>
 <div class="card" id="dataCard" style="margin-bottom:16px;display:none">
@@ -547,6 +547,31 @@ async function show(id){
     <div style="max-height:420px;overflow:auto"><table class="runs"><thead><tr><th>Entry</th><th>Legs</th><th>Expiry</th><th>Exit</th><th>Why</th><th>Premium</th><th>Points</th><th>Return</th><th>Events</th></tr></thead><tbody id="sTr"></tbody></table></div></div>
 </section>
 </main>
+<main id="panePF" style="display:none">
+<section><div class="card">
+  <h2>Portfolio with overlays</h2>
+  <div class="desc">A base of two funds, switched by a signal, with your saved options runs on top. The portfolio is the margin for the options.</div>
+  <div class="row"><button class="primary" id="pfCombo" style="flex:1">Load Combo Signals Condor</button></div>
+  <div class="desc">Runs both condors (0DTE in risk-off, 2-day in risk-on unless GEX is low) at 1% a day and sets them up here. Takes under a minute.</div>
+  <div class="sec"><h3>Base</h3>
+    <div class="row"><label style="width:92px">Risk asset</label><select id="pfR"></select><label>safe asset</label><select id="pfS"></select></div>
+    <div class="row"><label style="width:92px">Signal</label><select id="pfV" style="flex:1;min-width:0"></select></div>
+    <div class="row" id="pfSg"><label style="width:92px">Risk-off when</label><select id="pfO"><option>&gt;</option><option>&lt;</option></select><input type="number" id="pfX" value="0.5" step="any" style="width:70px"><input type="number" id="pfN" min="1" title="days" style="width:56px"></div>
+    <div class="row"><label style="width:92px">Risk asset %</label><input type="number" id="pfOn" value="25" min="0" max="200" step="5" style="width:62px"><label>normal</label><input type="number" id="pfOff" value="0" min="0" max="200" step="5" style="width:62px"><label>risk-off</label></div>
+    <div class="desc">The rest goes to the safe asset. Trades at the open after the signal, 1 basis point of cost. Your own fund: a CSV with date,open,close,adj in <code>data/market/assets</code>.</div></div>
+  <div class="sec"><h3>Overlays</h3><div id="pfOv"></div><button id="pfAdd">+ saved run</button>
+    <div class="desc">Size multiplies the risk each run was made with: a run at 1% a trade with size 3 risks 3%.</div></div>
+  <div class="sec"><h3>Compare with</h3><div class="row" id="pfB"></div></div>
+  <div class="sec"><h3>Period</h3><div class="row"><input type="date" id="pfF"><input type="date" id="pfT"></div><div class="desc">Empty = every session the runs share.</div></div>
+  <div class="row"><button class="primary" id="pfRun" style="flex:1">Calculate</button></div>
+  <div class="muted" id="pfSt"></div><div class="err" id="pfErr"></div>
+</div></section>
+<section>
+  <div class="card" style="margin-bottom:12px"><div class="flex"><h2 style="margin:0">Cumulative return and drawdown</h2><span class="flex" style="gap:8px;margin:0"><button id="pfPin" title="keep this portfolio on the chart while you try another">Keep on chart</button><button id="pfClr">Clear kept</button><a id="pfCsv" href="#">CSV</a></span></div><div id="pfEq" class="chart"></div><div id="pfDd" class="chart small"></div></div>
+  <div class="card" style="margin-bottom:12px;overflow-x:auto"><style>#pfTb th,#pfTb td{text-align:right}#pfTb th:first-child,#pfTb td:first-child{text-align:left}</style><table class="runs" id="pfTb"><thead></thead><tbody></tbody></table><div class="muted" id="pfNote" style="margin-top:8px"></div></div>
+  <div class="card" id="pfGc" style="display:none"><div class="flex"><h2 style="margin:0">Size grid</h2><select id="pfM"><option value="sharpe">Sharpe</option><option value="cagr">CAGR</option><option value="max_dd">Max drawdown</option><option value="vol">Volatility</option></select></div><div class="muted">Risk asset weight against overlay size. Click a cell to load it. The overlays keep their proportions.</div><div id="pfG" class="chart"></div></div>
+</section>
+</main>
 <script>
 (function(){
 const $=i=>document.getElementById(i),esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -672,12 +697,49 @@ async function init(){INFO=await (await fetch('/api/st/info')).json();if(!INFO.e
  $('sFlAdd').onclick=()=>filt();$('sFlAdd').disabled=!(INFO.filters||[]).length;$('sAxAdd').onclick=()=>axis();axis({key:'short_delta'});axis({key:'stop_loss'});$('sSweep').onclick=sweep;$('swM').innerHTML=Object.entries(SM).map(([k,v])=>`<option value="${k}">${v[0]}</option>`).join('');$('swM').onchange=drawSweep;$('swPick').onchange=()=>sweeps($('swPick').value);
  $('sHm').onchange=$('sMode').onchange=$('sPer').onchange=vis;vis();$('sAdd').onclick=()=>leg(L(1,'P','delta',.1));$('sRun').onclick=run;document.querySelectorAll('.sPdf').forEach(a=>a.onclick=e=>{e.preventDefault();if(CUR)window.location=`/api/st/runs/${CUR.id}/report.pdf?lang=${a.dataset.l}&compare=${Object.keys(OV).filter(k=>k!==CUR.id).join(',')}`});$('sDrop').onchange=()=>{if(CUR)open(CUR.id)};
  await sweeps();await runs();if(RUNS.length)open(RUNS[0].id,true)}
+
+// ---- portfolio ----
+let PF=null,KEEP=[],pon=false;
+const J=async(u,b)=>{const r=await fetch(u,b===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}),j=await r.json();if(!r.ok)throw Error(j.error||'error');return j};
+function ovl(o={}){const d=document.createElement('div');d.className='row';d.innerHTML=`<select class="pr" style="flex:1;min-width:0">${RUNS.map(r=>`<option value="${esc(r.id)}">${esc(r.id)}</option>`).join('')}</select><label>size ×</label><input class="pk" type="number" min="0" max="20" step="0.5" style="width:58px"><button class="x" title="remove">×</button>`;
+ if(o.run)d.querySelector('.pr').value=o.run;d.querySelector('.pk').value=o.mult??1;d.querySelector('.x').onclick=()=>d.remove();$('pfOv').appendChild(d)}
+const pfReq=()=>({overlays:[...$('pfOv').children].map(r=>({run:r.querySelector('.pr').value,mult:r.querySelector('.pk').value})),bench:[...document.querySelectorAll('.pfb:checked')].map(c=>c.value),start:$('pfF').value,end:$('pfT').value,
+ base:{risk:$('pfR').value,safe:$('pfS').value,on:$('pfOn').value/100,off:$('pfOff').value/100,signal:$('pfV').value,op:$('pfO').value,value:$('pfX').value,n:$('pfN').value}});
+const pfName=q=>`${q.base.risk} ${+(q.base.on*100).toFixed(1)}%`+(q.overlays.length?` + overlays ×${[...new Set(q.overlays.map(o=>+o.mult))].join('/')}`:'');
+async function calc(){$('pfErr').textContent='';$('pfRun').disabled=true;try{const q=pfReq();PF=await J('/api/st/portfolio',q);PF.q=q;PF.label=pfName(q);drawPF()}catch(e){$('pfErr').textContent=e.message}finally{$('pfRun').disabled=false}}
+function drawPF(){const r=PF,cf={displayModeBar:false,responsive:true},lay=h=>({margin:{l:52,r:12,t:6,b:28},paper_bgcolor:'#fff',plot_bgcolor:'#fff',font:{size:11,color:DK},hovermode:'x unified',showlegend:h,legend:{orientation:'h',y:1.12},xaxis:{gridcolor:'#f0f2f4',type:'date'},yaxis:{gridcolor:'#f0f2f4',zerolinecolor:'#d0d5da',tickformat:'.0%'}});
+ const K=KEEP.filter(k=>k.label!==r.label),S={Portfolio:[BL,2.4,'solid'],'Base only':[GR,1.2,'dot'],'Overlays only':['#5b6472',1.2,'dot']};let b=0;
+ const L=[...r.rows.map(x=>({...x,dates:r.dates,main:x.name==='Portfolio',lab:x.name==='Portfolio'?r.label:x.name,st:S[x.name]||[['#c8792b','#98a2b3','#5b6472',DK][b++%4],1.5,'solid']})),...K.map((k,i)=>({...k.row,dates:k.dates,kept:true,lab:k.label,st:[DK,1.8,['solid','dash','dashdot'][i%3]]}))];
+ const tr=(k,x)=>({x:x.dates,y:x[k],name:x.lab,line:{color:x.st[0],width:x.st[1],dash:x.st[2]},hovertemplate:'%{y:.1%}',visible:['Base only','Overlays only'].includes(x.name)?'legendonly':true});
+ Plotly.react('pfEq',L.map(x=>tr('eq',x)),lay(true),cf);Plotly.react('pfDd',L.filter(x=>x.name==='Portfolio'||x.kept).map(x=>tr('dd',x)),lay(false),cf);
+ const Y=[...new Set(L.flatMap(x=>Object.keys(x.years)))].sort(),C=['CAGR','Sharpe','Vol','Max DD','Worst day','Trades'];
+ $('pfTb').tHead.innerHTML='<tr><th></th>'+C.concat(Y).map(c=>`<th>${c}</th>`).join('')+'</tr>';
+ $('pfTb').tBodies[0].innerHTML=L.map(x=>`<tr><td>${x.main?'<b>':''}${esc(x.lab)}${x.main?'</b>':''}</td><td>${pc(x.cagr)}</td><td>${nu(x.sharpe)}</td><td>${pc(x.vol)}</td><td>${pc(x.max_dd)}</td><td>${pc(x.worst)}</td><td>${x.trades??'–'}</td>${Y.map(y=>`<td>${pc(x.years[y])}</td>`).join('')}</tr>`).join('');
+ $('pfNote').textContent=`${r.dates[0]} to ${r.dates[r.dates.length-1]}, ${r.dates.length} sessions, ${pc(r.off_share,0)} of them risk-off. `+(r.corr==null?'':`Daily correlation of the overlays with ${r.q.base.risk}: ${nu(r.corr)}. `)+(r.cash?'Sharpe is over T-bills (BIL), except for the overlays alone, which need no cash. ':'Sharpe with no cash rate. ')+'First and last year can be partial.';
+ $('pfGc').style.display=r.grid.length?'':'none';if(r.grid.length)grid()}
+function grid(){const m=$('pfM').value,G=PF.grid,W=[...new Set(G.map(g=>g.w))],K=[...new Set(G.map(g=>g.k))],at=(w,k)=>G.find(g=>g.w===w&&g.k===k),f=m==='sharpe'?x=>nu(x):x=>pc(x),v=G.map(g=>g[m]).filter(x=>x!=null),lo=Math.min(...v),hi=Math.max(...v),good=m==='sharpe'||m==='cagr';
+ const an=[];K.forEach((k,j)=>W.forEach((w,i)=>{const g=at(w,k);const t=(g[m]-lo)/((hi-lo)||1);an.push({x:i,y:j,text:f(g[m]),showarrow:false,font:{size:12,color:(good?t:m==='vol'?t:1-t)>.62?'#fff':DK}})}));
+ const R=PF.q.base.risk;Plotly.react('pfG',[{type:'heatmap',x:W.map(w=>w*100+'%'),y:K.map(k=>'×'+k),z:K.map(k=>W.map(w=>at(w,k)[m])),text:K.map(k=>W.map(w=>{const g=at(w,k);return `${R} ${w*100}%, overlays ×${k}<br>CAGR ${pc(g.cagr)} · Sharpe ${nu(g.sharpe)}<br>vol ${pc(g.vol)} · max DD ${pc(g.max_dd)}`})),hovertemplate:'%{text}<extra></extra>',xgap:2,ygap:2,showscale:false,colorscale:m==='max_dd'?[[0,'#257de0'],[1,'#f4f6f8']]:[[0,'#f4f6f8'],[1,'#257de0']]}],
+  {margin:{l:56,r:12,t:8,b:44},paper_bgcolor:'#fff',plot_bgcolor:'#fff',font:{size:11,color:DK},annotations:an,xaxis:{type:'category',title:`${R} weight in normal times`},yaxis:{type:'category',title:'overlay size'}},{displayModeBar:false,responsive:true});
+ const el=$('pfG');el.removeAllListeners&&el.removeAllListeners('plotly_click');el.on('plotly_click',e=>{const p=e.points[0],k=+String(p.y).slice(1),rows=[...$('pfOv').children].map(r=>r.querySelector('.pk')),top=Math.max(...rows.map(x=>+x.value))||1;$('pfOn').value=parseFloat(p.x);rows.forEach(x=>x.value=+(x.value/top*k).toFixed(4));calc()})}
+async function pinit(){if(!INFO)await init();RUNS=await J('/api/st/runs');const A=INFO.assets||[],o=A.map(a=>`<option>${esc(a)}</option>`).join('');$('pfR').innerHTML=$('pfS').innerHTML=o;if(A.includes('SPY'))$('pfR').value='SPY';if(A.includes('IEF'))$('pfS').value='IEF';
+ $('pfV').innerHTML='<option value="">none, always the normal weight</option>'+(INFO.filters||[]).map(x=>`<option value="${esc(x.id)}">${esc(x.label)}</option>`).join('');if((INFO.filters||[]).some(f=>f.id==='file:regime'))$('pfV').value='file:regime';
+ const vs=()=>{const i=(INFO.filters||[]).find(z=>z.id===$('pfV').value);$('pfSg').style.display=i?'':'none';$('pfN').style.display=i&&i.n?'':'none';if(i&&i.n)$('pfN').value=i.n};$('pfV').onchange=vs;vs();
+ $('pfB').innerHTML=A.map(a=>`<label><input type="checkbox" class="pfb" value="${esc(a)}" ${['SPY','VBINX'].includes(a)?'checked':''}> ${esc(a)}</label>`).join('');
+ $('pfCombo').disabled=!INFO.combo;if(!A.length){$('pfErr').textContent='No fund prices found in data/market/assets.';$('pfRun').disabled=true;return}
+ $('pfAdd').onclick=async()=>{RUNS=await J('/api/st/runs');if(RUNS.length)ovl();else $('pfErr').textContent='No saved runs yet: make one in Intraday & weekly.'};$('pfRun').onclick=calc;$('pfM').onchange=grid;
+ $('pfPin').onclick=()=>{if(!PF)return;KEEP=KEEP.filter(k=>k.label!==PF.label).concat({label:PF.label,dates:PF.dates,row:PF.rows[0]}).slice(-3);$('pfSt').textContent=`Kept: ${KEEP.map(k=>k.label).join(', ')}`};$('pfClr').onclick=()=>{KEEP=[];$('pfSt').textContent='';if(PF)drawPF()};
+ $('pfCsv').onclick=e=>{e.preventDefault();if(!PF)return;const c=['date',...PF.rows.map(x=>x.name)].join(',')+'\n'+PF.dates.map((d,i)=>[d,...PF.rows.map(x=>x.eq[i])].join(',')).join('\n'),a=document.createElement('a');a.href=URL.createObjectURL(new Blob([c],{type:'text/csv'}));a.download='portfolio-cumulative-returns.csv';a.click()};
+ $('pfCombo').onclick=async()=>{$('pfErr').textContent='';$('pfCombo').disabled=true;try{let id=['combo-0dte-risk-off','combo-2-day-risk-on'].map(n=>RUNS.find(r=>r.id.replace(/-v\d+$/,'')===n)?.id);
+   if(id.some(x=>!x)){let j=await J('/api/st/combo',{});while(j.status==='running'){$('pfSt').textContent='Running both condors: '+j.stage;await new Promise(z=>setTimeout(z,500));j=await J('/api/st/jobs/'+j.id)}if(j.status==='error')throw Error(j.error);id=j.run_ids;await runs()}
+   $('pfSt').textContent='';$('pfOv').innerHTML='';id.forEach(x=>ovl({run:x,mult:3}));$('pfOn').value=25;$('pfOff').value=0;$('pfV').value='file:regime';$('pfO').value='>';$('pfX').value=.5;$('pfR').value='SPY';$('pfS').value='IEF';vs();await calc()}catch(e){$('pfErr').textContent=e.message;$('pfSt').textContent=''}finally{$('pfCombo').disabled=false}}}
 let sub='daily',on=false;
-function pane(p){sub=p;$('gD').classList.toggle('primary',p==='daily');$('gI').classList.toggle('primary',p!=='daily');$('paneSys').style.display=p==='daily'?'':'none';$('paneST').style.display=p==='daily'?'none':'';if(p!=='daily'&&!on){on=true;init()}window.dispatchEvent(new Event('resize'))}
-$('gD').onclick=()=>pane('daily');$('gI').onclick=()=>pane('intra');
+function pane(p){sub=p;for(const [b,n,m] of [['gD','daily','paneSys'],['gI','intra','paneST'],['gP','port','panePF']]){$(b).classList.toggle('primary',p===n);$(m).style.display=p===n?'':'none'}
+ if(p==='intra'&&!on){on=true;if(!INFO)init()}if(p==='port'&&!pon){pon=on=true;pinit()}window.dispatchEvent(new Event('resize'))}
+$('gD').onclick=()=>pane('daily');$('gI').onclick=()=>pane('intra');$('gP').onclick=()=>pane('port');
 const a=$('tSys').onclick,b=$('tRV').onclick;
-$('tSys').onclick=()=>{a();$('subBar').style.display='';pane(sub)};$('tRV').onclick=()=>{b();$('subBar').style.display='none';$('paneST').style.display='none'};
-if(location.hash==='#intraday')pane('intra');
+$('tSys').onclick=()=>{a();$('subBar').style.display='';pane(sub)};$('tRV').onclick=()=>{b();$('subBar').style.display='none';$('paneST').style.display=$('panePF').style.display='none'};
+if(location.hash==='#intraday')pane('intra');if(location.hash==='#portfolio')pane('port');
 })();
 </script>
 </body>

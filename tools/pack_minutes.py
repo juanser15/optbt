@@ -15,7 +15,8 @@ from optbt.intraday.data import MinuteStore
 st, out = MinuteStore(sys.argv[1], sys.argv[2]), Path(sys.argv[3])
 roots, D = (sys.argv[4] if len(sys.argv) > 4 else "SPXW,SPY,QQQ,IWM").split(","), int(sys.argv[5]) if len(sys.argv) > 5 else 7
 out.mkdir(parents=True, exist_ok=True)
-shutil.copy(st.base / "RESERVED.json", out / "RESERVED.json")
+if (st.base / "RESERVED.json").exists():
+    shutil.copy(st.base / "RESERVED.json", out / "RESERVED.json")
 for r in roots:
     (out / r).mkdir(exist_ok=True)
     wide = 1.0 if r in ("SPXW", "SPY") else 1.4

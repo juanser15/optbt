@@ -16,6 +16,7 @@ import pandas as pd
 
 from optbt import events
 from optbt.structures import engine as E
+from optbt.structures import portfolio as PF
 from optbt.structures import sweep as W
 from optbt.structures.market import MarketData
 from optbt.structures.spec import FILTERS, HEDGE_COST, StructureError, StructureSpec
@@ -59,7 +60,7 @@ class StructWorkspace:
             st = MinuteStore(minute, market)
             for r in sorted(st.roots(), key=lambda x: x != "SPXW"):
                 self.src[f"minute:{r}"] = MinuteSource(st, r)
-        self.market = MarketData(market)
+        self.market, self.assets = MarketData(market), PF.Assets(market)
         self.jobs, self._lock = {}, threading.Lock()
 
     def info(self):
@@ -70,7 +71,8 @@ class StructWorkspace:
                 out.append(dict(id=k, root=s.root, kind=s.kind, label=f"{'SPX' if s.root == 'SPXW' else s.root} · {s.label}", first=d[0], last=d[-1], days=len(d), hedge_cost=HEDGE_COST.get(s.root, 0.01), etf=s.root not in HEDGE_COST))
         return clean(dict(sources=out, events={k: dict(n=len(v), coverage=events.COVERAGE[k]) for k, v in events.EVENTS.items()},
                           filters=[dict(id=k, **(FILTERS.get(k) or dict(label=k[5:] + " (your file)", unit=""))) for k in self.market.available()],
-                          axes=[dict(id=k, label=a["label"], ex=a["ex"]) for k, a in W.AXES.items()], sweep_limit=W.LIMIT))
+                          axes=[dict(id=k, label=a["label"], ex=a["ex"]) for k, a in W.AXES.items()], sweep_limit=W.LIMIT, assets=self.assets.names(),
+                          combo=PF.COMBO["source"] in self.src and set(PF.COMBO["signals"]) <= set(self.market.available())))
 
     def start(self, req: dict) -> dict:
         if req.get("source") not in self.src:
@@ -151,20 +153,56 @@ class StructWorkspace:
         s = self.get_sweep(sid)
         return pd.DataFrame([dict(r["values"], **{k: v for k, v in r.items() if k not in ("values", "spec")}) for r in s["rows"]]).to_csv(index=False)
 
+    def _save(self, name, r, req, note) -> str:
+        if r.trades.empty:
+            raise ValueError("no trades. " + "; ".join(r.notes[:4]))
+        d = self._dir(name)
+        r.trades.to_parquet(d / "trades.parquet"); r.daily.to_parquet(d / "daily.parquet"); r.contrib.to_parquet(d / "contrib.parquet")
+        (d / "request.json").write_text(json.dumps(req, indent=1))
+        sm = dict(E.stats(r.daily.ret), **E.trade_stats(r.trades), start=r.daily.index[0], end=r.daily.index[-1], notes=note + r.notes[:20], source=req["source"], created=time.time())
+        (d / "summary.json").write_text(json.dumps(clean(sm), indent=1))
+        return d.name
+
     def _work(self, jid, req, spec, nav):
         j = self.jobs[jid]
         try:
             with self._lock:
                 s, a, b, note = self._period(req, spec, j)
                 r = E.run_structure(spec, s, a, b, nav, lambda k, n: j.update(stage=f"day {k} of {n}"), self.market)
-            if r.trades.empty:
-                raise ValueError("no trades. " + "; ".join(r.notes[:4]))
-            d = self._dir(req.get("name") or "structure")
-            r.trades.to_parquet(d / "trades.parquet"); r.daily.to_parquet(d / "daily.parquet"); r.contrib.to_parquet(d / "contrib.parquet")
-            (d / "request.json").write_text(json.dumps(req, indent=1))
-            sm = dict(E.stats(r.daily.ret), **E.trade_stats(r.trades), start=r.daily.index[0], end=r.daily.index[-1], notes=note + r.notes[:20], source=req["source"], created=time.time())
-            (d / "summary.json").write_text(json.dumps(clean(sm), indent=1))
-            j.update(status="done", stage="done", run_id=d.name)
+            j.update(status="done", stage="done", run_id=self._save(req.get("name") or "structure", r, req, note))
+        except Exception as e:  # shown on the page
+            j.update(status="error", stage="error", error=str(e) or type(e).__name__, field=getattr(e, "field", None), trace=traceback.format_exc()[-1500:])
+
+    # ---- portfolio: a base with runs on top ----
+    def portfolio(self, req: dict) -> dict:
+        ov = []
+        for o in (req.get("overlays") or [])[:8]:
+            d, k = self._path(o["run"]), float(o.get("mult") or 0)
+            if not 0 <= k <= 20:
+                raise StructureError("overlays", "the size multiple goes from 0 to 20")
+            ov.append((d.name, pd.read_parquet(d / "daily.parquet").ret, k, pd.read_parquet(d / "trades.parquet", columns=["entry"])))
+        if len({n for n, *_ in ov}) != len(ov):
+            raise StructureError("overlays", "the same run is there twice")
+        return clean(PF.combine(self.assets, self.market, ov, dict(req.get("base") or {}), list(req.get("bench") or [])[:4], req.get("start") or None, req.get("end") or None))
+
+    def start_combo(self) -> dict:
+        """run the two legs of Combo Signals Condor and keep them as normal runs"""
+        c = PF.COMBO
+        if c["source"] not in self.src or not set(c["signals"]) <= set(self.market.available()):
+            raise StructureError("combo", "it needs the hourly SPX data and the regime and MGEX files in the signals folder")
+        jid = uuid.uuid4().hex[:10]
+        self.jobs[jid] = dict(id=jid, status="running", stage="starting")
+        threading.Thread(target=self._combo, args=(jid, c), daemon=True).start()
+        return self.jobs[jid]
+
+    def _combo(self, jid, c):
+        j, S = self.jobs[jid], PF.combo_specs()
+        try:
+            with self._lock:
+                src = self.src[c["source"]]
+                R = E.run_many([StructureSpec.from_dict(dict(d, root=src.root)) for _, d in S], src, c["start"], None, 1e6, lambda k, n: j.update(stage=f"day {k} of {n}"), self.market)
+            ids = [self._save(n, r, dict(source=c["source"], nav=1e6, name=n, start=c["start"], end=str(src.days()[-1].date()), spec=d), []) for (n, d), r in zip(S, R)]
+            j.update(status="done", stage="done", run_ids=ids)
         except Exception as e:  # shown on the page
             j.update(status="error", stage="error", error=str(e) or type(e).__name__, field=getattr(e, "field", None), trace=traceback.format_exc()[-1500:])
 

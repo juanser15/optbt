@@ -355,6 +355,22 @@ def create_app(ws: Workspace, data=None, rv=None, st=None):
             except (ValueError, TypeError, KeyError) as e:
                 return JSONResponse({"error": str(e), "field": None}, status_code=400)
 
+        @app.post("/api/st/portfolio")
+        def st_portfolio(req: dict):
+            try:
+                return st.portfolio(req)
+            except StructureError as e:
+                return JSONResponse(dict(error=str(e), field=e.field), 400)
+            except KeyError as e:
+                return JSONResponse(dict(error=f"no run {e}", field="overlays"), 404)
+
+        @app.post("/api/st/combo")
+        def st_combo():
+            try:
+                return st.start_combo()
+            except StructureError as e:
+                return JSONResponse(dict(error=str(e), field=e.field), 400)
+
         @app.get("/api/st/sweeps")
         def st_sweeps():
             return st.list_sweeps()

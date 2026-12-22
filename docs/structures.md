@@ -52,3 +52,11 @@ quote. Trades held to expiry settle on the official close. Events are calendar d
 from 2020 only, plus the 2026 testimony. CAGR and Sharpe use 252 days and subtract no cash rate.
 
 PDF report: `/api/st/runs/<id>/report.pdf?lang=es|en&compare=<id>,<id>`. The conclusion is written from the numbers of the run (halves, worst trades, sample size).
+
+## Portfolio
+
+`optbt/structures/portfolio.py`. Base: weight `on` in the risk asset, `off` when the signal is in its risk-off state, the rest in the safe asset. The signal is read at the
+previous close and traded at the open, with a rebalance at each month start and 1 basis point of cost. An overlay adds a multiple of the daily account return of a saved run,
+so the condors are margined by the portfolio and sized on its value each day. `Combo Signals Condor` reproduces the study: 2023-01-03 to 2026-12-04, SPY 25% and size 3,
+21.0% CAGR, 1.47 Sharpe, -12.2% drawdown, 785 trades; SPY 50% and size 5, 36.3%, 1.82, -17.5%. The GEX filter uses 33.34 because the study's cut left out the two
+sessions that sit exactly on one third.
