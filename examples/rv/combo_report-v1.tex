@@ -1,0 +1,137 @@
+\documentclass[10pt]{article}
+\usepackage[a4paper,left=16mm,right=16mm,top=18mm,bottom=15mm,headsep=5mm,footskip=7mm]{geometry}
+\usepackage{fontspec,amsmath,graphicx,booktabs,xcolor,microtype,titlesec,enumitem,fancyhdr,tabularx,array}
+\usepackage{mathptmx}\setmainfont{TeX Gyre Termes}\newfontfamily\sans{TeX Gyre Heros}
+\definecolor{navy}{HTML}{12355B}\definecolor{org}{HTML}{B96A1E}\definecolor{mut}{HTML}{5D6773}\definecolor{bg}{HTML}{F1F4F8}
+\setlength{\parindent}{0pt}\setlength{\parskip}{3.6pt}\setlist{nosep,leftmargin=11pt,itemsep=1.5pt}\abovedisplayskip=3pt\belowdisplayskip=3pt\abovedisplayshortskip=2pt\belowdisplayshortskip=2pt
+\titleformat{\section}{\sans\bfseries\color{navy}\fontsize{11}{13}\selectfont}{\thesection.}{4pt}{}[\vspace{-7pt}{\color{navy}\rule{\linewidth}{.5pt}}]\titlespacing*{\section}{0pt}{5pt}{-3pt}
+\newcommand{\fcap}[1]{{\sans\fontsize{8.6}{10.5}\selectfont\bfseries\color{navy}#1\par}}\newcommand{\nt}[1]{{\sans\fontsize{7.6}{9.4}\selectfont\color{mut}#1\par}}
+\pagestyle{fancy}\fancyhf{}\renewcommand{\headrulewidth}{.4pt}\renewcommand{\headrule}{{\color{navy}\hrule height .4pt}}
+\fancyhead[L]{\sans\fontsize{8}{9}\selectfont\color{navy}\bfseries VOLATILITY RESEARCH}\fancyhead[R]{\sans\fontsize{8}{9}\selectfont\color{mut}22 de diciembre de 2026 · Uso interno}
+\fancyfoot[L]{\sans\fontsize{7.4}{9}\selectfont\color{mut}Backtest. Los resultados pasados no garantizan resultados futuros.}\fancyfoot[R]{\sans\fontsize{7.6}{9}\selectfont\color{mut}\thepage/3}
+\renewcommand{\arraystretch}{1.05}
+\emergencystretch=3em\hyphenpenalty=10000\exhyphenpenalty=10000 \begin{document}
+{\sans\bfseries\color{navy}\fontsize{19}{22}\selectfont HMM y Combo Signals Condor\par}\vspace{1pt}
+{\sans\fontsize{10.5}{13}\selectfont\color{mut}Overlay de short gamma en SPX sobre un portafolio de SPY y Treasuries con régimen\par}\vspace{4pt}
+\colorbox{bg}{\parbox{\dimexpr\linewidth-2\fboxsep}{\vspace{2pt}
+\begin{itemize}
+\item \textbf{El overlay es el motor.} Con 25\% de SPY y condors al 3\%, el portafolio rinde 21,0\% anual con Sharpe 1,47. El SPY pasivo da 19,3\% y 0,94.
+\item \textbf{La versión 50/5 rinde más y cae casi como el SPY.} Da 36,3\% anual, Sharpe 1,82 y drawdown de −17,5\%. Es el mismo trade con más tamaño, no una señal mejor.
+\item \textbf{Cada señal tiene su trabajo.} El HMM elige el plazo del condor. MGEX dice cuándo no vender a 2 días.
+\item \textbf{El riesgo es de cola.} Se cobra theta casi todos los días y, cuando sale mal, se pierde hasta el 3\% o el 5\% de la cuenta en una rueda.
+\end{itemize}\vspace{2pt}}}
+
+\section{Resultados}
+\fcap{Figura 1. Crecimiento de \$100, enero de 2023 a 4 de diciembre de 2026}
+\includegraphics[width=\linewidth]{eq.pdf}
+\nt{Dividendos incluidos. Opciones a mid, más \$0,65 por contrato. Condors: entrada 14:00, salida al vencimiento, 16:00 de Nueva York. Drawdown de VBINX en la tabla.}
+\vspace{4pt}
+\fcap{Tabla 1. Métricas}
+{\sans\fontsize{8.8}{11.5}\selectfont\begin{tabularx}{\linewidth}{X*{5}{r}*{4}{r}}\toprule
+ & CAGR & Sharpe & Vol & Max DD & Trades & 2023 & 2024 & 2025 & 2026\\\midrule
+\textbf{HMM 50\% + Combo 5\%} & \textbf{36,3\%} & \textbf{1,82} & \textbf{15,3\%} & \textbf{−17,5\%} & \textbf{785} & 50,1\% & 23,5\% & 54,9\% & 16,8\%\\
+\textbf{HMM 25\% + Combo 3\%} & \textbf{21,0\%} & \textbf{1,47} & \textbf{10,3\%} & \textbf{−12,2\%} & \textbf{785} & 28,1\% & 12,5\% & 34,2\% & 8,9\%\\
+SPY pasivo & 19,3\% & 0,94 & 15,4\% & −18,8\% & – & 26,2\% & 24,9\% & 17,7\% & 7,6\%\\
+VBINX pasivo (60/40) & 12,7\% & 0,82 & 9,8\% & −11,8\% & – & 17,4\% & 14,5\% & 13,5\% & 4,7\%\\\bottomrule\end{tabularx}}
+\nt{Sharpe sobre letras del Tesoro (BIL). 2026 llega al 4 de diciembre. Trades cuenta los condors.}
+\vspace{2pt}
+\textbf{De dónde sale el retorno.} Sin condors, el portafolio 25/75 rinde 4,8\% anual y el 50/50 rinde 7,6\%. Los condors solos, al 3\%, dan 15,5\% anual con Sharpe 1,93 y drawdown de −8,5\%. La correlación diaria entre condors y SPY fue de 0,10, y por eso se suman bien: entre febrero y abril de 2025, mientras el SPY caía casi 19\% desde el máximo, el overlay seguía sumando. No siempre ayuda. En diciembre de 2024 los condors perdieron 7,7\% en el mes, y ese golpe explica el peor drawdown de la versión 25/3.
+
+\newpage
+\section{El trade: short iron condor en SPX}
+Un condor vende un strangle (put y call fuera del dinero) y compra otro más lejos como protección. La mesa queda \textbf{short gamma, short vega y long theta}: cobra una prima y gana si el índice se mueve menos de lo que la vol implícita descuenta. Las alas compradas fijan la pérdida máxima antes de entrar.
+
+\begin{minipage}[t]{.485\linewidth}\vspace{0pt}
+\textbf{Construcción.} SPXW, con liquidación en efectivo. Se venden los strikes de 15 delta y se compran los de 5 delta, a las 14:00 de Nueva York, y se mantiene hasta el vencimiento. No hay stop ni take profit.
+
+\textbf{Sizing.} El tamaño sale de la pérdida máxima, nunca de la prima:
+\[ L_{\max}=100\,(W-C)+\text{com.}\qquad N=\frac{\rho\cdot \text{NAV}}{L_{\max}} \]
+$W$ es el ala más ancha, $C$ el crédito y $\rho$ el riesgo por día: 3\% o 5\%. En el condor a 2 días cada entrada usa la mitad, porque suele haber dos abiertas.
+\end{minipage}\hfill
+\begin{minipage}[t]{.485\linewidth}\vspace{0pt}\colorbox{bg}{\parbox{\dimexpr\linewidth-2\fboxsep}{\vspace{2pt}
+\textbf{\sans\color{navy}\fontsize{8.8}{11}\selectfont Ejemplo: 0DTE, 22 de diciembre de 2026, 13:28}\par
+Con el SPX en 7.301, se vende el put 7285 y el call 7320, y se compra el put 7265 y el call 7335. Crédito a mid: 1,70 puntos, o \$170.
+
+\textbf{Pérdida máxima:} $100\,(20-1{,}70)+2{,}60=\$1.833$.
+
+\textbf{Con \$100.000 y 3\%:} 1,6 contratos, unos \$1,2 millones de nocional. Se puede perder \$3.000 para cobrar cerca de \$280. Por eso acierta seguido y pierde de golpe.\vspace{2pt}}}
+\end{minipage}
+
+\section{Señal 1: HMM, el régimen de volatilidad}
+\begin{minipage}[t]{.485\linewidth}\vspace{0pt}
+\textbf{Qué mide.} Si la vol que el mercado cobraba hace un mes alcanzó para pagar la que después se realizó. Es el VRP (prima de riesgo de volatilidad) \emph{ex post}:
+\[ x_t=\text{VIX}_{t-21}-\text{RV}^{21d}_t,\quad \text{RV}^{21d}_t=\sqrt{252}\;\sigma(r_{t-20},\dots,r_t) \]
+$x_t>0$: el vendedor de vol cobró de más. $x_t<0$: la vol realizada le pasó por arriba.
+\end{minipage}\hfill
+\begin{minipage}[t]{.485\linewidth}\vspace{0pt}
+\fcap{Figura 2. Input $x_t$; sombra naranja = risk-off}\includegraphics[width=\linewidth]{hmm.pdf}
+\end{minipage}
+
+\textbf{Cómo se produce.} Un Hidden Markov Model supone que el mercado está en uno de dos estados que no se ven, cada uno con su media y su dispersión de $x_t$, y con cierta probabilidad de pasar de uno al otro. Se calibra con dos años de datos y el algoritmo de Viterbi devuelve la secuencia de estados más probable; se usa el último. Con risk-on, $x_t$ promedia +5,4 puntos de vol; con risk-off, −1,4 (2007–2026). \textbf{Uso:} SPY al 25\% o al 50\% en risk-on, el resto en IEF (Treasuries de 7 a 10 años), y 100\% IEF en risk-off.
+
+\section{Señal 2: MGEX, la gamma de los dealers}
+\begin{minipage}[t]{.485\linewidth}\vspace{0pt}
+\textbf{Qué mide.} Cuánto delta deberían operar los dealers si el SPX se mueve 1\%:
+\[ \text{GEX}_t=\sum_i s_i\,\Gamma_i\,\text{OI}_i\cdot 100\cdot S_t^2\cdot 1\% \]
+con $s_i=+1$ en calls y $-1$ en puts. Con GEX alto, la cobertura vende subas y compra bajas, y eso calma al índice. Con GEX bajo pasa lo contrario: la cobertura persigue el movimiento.
+\end{minipage}\hfill
+\begin{minipage}[t]{.485\linewidth}\vspace{0pt}
+\fcap{Figura 3. Percentil de MGEX; líneas = cortes de tercio}\includegraphics[width=\linewidth]{gex.pdf}
+\end{minipage}
+
+\textbf{Cómo se produce.} Se suma la gamma de todo el open interest de SPX y SPXW al cierre, se divide por el nivel del SPX y se ubica en un percentil contra las 252 ruedas previas. Tercio bajo: GEX bajo. El signo de los dealers es una convención (long calls, short puts), no una medición de su libro. \nt{Figura 3 en media de 5 ruedas. Las dos señales se leen al cierre anterior a la entrada.}
+
+\section{Combo Signals Condor: la regla}
+{\sans\fontsize{8.8}{11.5}\selectfont\begin{tabularx}{\linewidth}{llXl}\toprule
+HMM & MGEX & Posición & Lógica de mesa\\\midrule
+Risk-off & cualquiera & Vender condor \textbf{0DTE} & Cobrar la prima del día sin quedar expuesto al gap nocturno\\
+Risk-on & medio o alto & Vender condor \textbf{a 2 días} & Vol contenida: más theta y más distancia a los strikes\\
+Risk-on & bajo & \textbf{No operar} & Los movimientos crecen y la prima a 2 días no los paga\\\bottomrule\end{tabularx}}
+
+\newpage
+\section{Los heatmaps detrás de la regla}
+\fcap{Figura 4. Ganancia media por trade, en \% de la pérdida máxima, según las dos señales}
+\includegraphics[width=\linewidth]{h1.pdf}
+\vspace{1pt}\fcap{Figura 5. La misma medida por hora de entrada, hora de salida y plazo}
+\includegraphics[width=\linewidth]{h2.pdf}
+\nt{Azul gana, naranja pierde. A, B y E: 15 delta contra 5 delta, entrada 14:00, al vencimiento. C y D: 15 delta con alas de 0,5\%. A y B llegan al 4-dic-2026; C, D y E, al 3-sep-2026.}
+\begin{itemize}
+\item \textbf{El plazo se da vuelta con el régimen.} A 2 días se gana en risk-on con GEX medio o alto, y se pierde en risk-off en los tres tercios de GEX (B). El 0DTE hace lo inverso: 3,6\% contra 1,0\% (E).
+\item \textbf{La prima se cobra al final.} Cerrar antes de las 16:00 borra casi toda la ganancia (C y D): el último tramo concentra el decay, y también la gamma.
+\item \textbf{Hay ruido.} Cada celda tiene entre 94 y 298 trades. El patrón pesa más que cualquier número suelto.
+\end{itemize}
+
+\section{Validación}
+\begin{minipage}[t]{.50\linewidth}\vspace{0pt}
+\fcap{Tabla 2. Salida 15:30 o 16:00, solo bid/ask reales}
+{\sans\fontsize{8.4}{11}\selectfont\begin{tabularx}{\linewidth}{Xrrr}\toprule
+Combo al 3\%, entrada 14:30 & Trades & 15:30 & 16:00\\\midrule
+Ene–ago 2023, suma & 143 & +7,1\% & +6,9\%\\
+\quad Sharpe & & 1,84 & 1,29\\
+Dic 2025–dic 2026, suma & 164 & +2,4\% & +15,6\%\\
+\quad Sharpe & & 0,52 & 3,55\\\bottomrule\end{tabularx}}
+\nt{Salida en el día del vencimiento, a mid.}
+\end{minipage}\hfill
+\begin{minipage}[t]{.46\linewidth}\vspace{0pt}
+\fcap{Tabla 3. Prueba final, 4-sep a 4-dic de 2026}
+{\sans\fontsize{8.4}{11}\selectfont\begin{tabularx}{\linewidth}{Xrr}\toprule
+ & Retorno & Max DD\\\midrule
+HMM 50\% + Combo 5\% & +3,0\% & −5,4\%\\
+HMM 25\% + Combo 3\% & +1,9\% & −3,3\%\\
+SPY pasivo & −5,6\% & −11,5\%\\
+VBINX pasivo & −3,3\% & −6,5\%\\\bottomrule\end{tabularx}}
+\nt{Regla de condors fijada antes de abrir estos datos. 48 trades.}
+\end{minipage}
+\vspace{3pt}
+
+\textbf{Salir a las 15:30} evita la media hora de más gamma. En 2023 no costó nada y bajó la vol; en 2026 dejó casi todo sobre la mesa. Mantener hasta las 16:00 sigue siendo la base.
+
+\section{Riesgos y conclusión}
+\begin{itemize}
+\item \textbf{Apalancamiento.} Al 3\%, el 0DTE mueve en promedio 10 veces la cuenta en nocional; al 5\%, 17. Con dos condors abiertos el riesgo puede llegar a 6\% o 10\%.
+\item \textbf{Ejecución.} Todo está a mid. La ganancia media ronda el 3,5\% de lo arriesgado, así que un fill peor se nota.
+\item \textbf{Selección.} La regla salió de unas 60 variantes vistas en este mismo período. En la prueba final, el 0DTE todos los días le ganó al Combo (+6,7\% contra +3,5\%, al 3\%). La versión 50/5 se definió después.
+\item \textbf{Período.} De 2023 a 2026 no hubo un mercado bajista largo, que es donde el HMM más rindió desde 2007.
+\end{itemize}
+\textbf{Conclusión.} El Combo agrega una fuente de retorno casi independiente del SPY, y las señales ordenan bien cuándo vender cada plazo. Lo que no conviene es tomar el 21\% o el 36\% como expectativa. De las dos, la 25/3 es la que deja margen para equivocarse; la 50/5 pide confirmar los fills primero.
+\end{document}
