@@ -60,20 +60,17 @@ for r in roots:
     ref[r] = float(px[px.index < day].iloc[-1])
 C = C[(C.strike / C.root.map(ref) - 1).abs() <= w + 0.01].reset_index(drop=True)
 C["cid"] = np.arange(len(C))
-lut = np.full(int(C.iid.max()) + 1, -1, np.int32)
-lut[C.iid.to_numpy()] = C.cid.to_numpy()
+o = np.argsort(C.iid.to_numpy())
+ids, cids = C.iid.to_numpy()[o], C.cid.to_numpy()[o]
 open_ns = pd.Timestamp(f"{day.date()} 09:30", tz="America/New_York").value
 P = []
 n_in = 0
 for x in st.to_ndarray(count=400_000):
     n_in += len(x)
     iid = x["instrument_id"]
-    ok = iid < len(lut)
-    x, iid = x[ok], iid[ok]
-    c = lut[iid]
-    k = c >= 0
-    x, c = x[k], c[k]
-    lv = x.dtype.names
+    j = np.minimum(np.searchsorted(ids, iid), len(ids) - 1)
+    k = ids[j] == iid
+    x, c = x[k], cids[j[k]]
     bp, ap_ = x["bid_px_00"].astype(np.int64), x["ask_px_00"].astype(np.int64)
     bad = 9223372036854775807
     m = (x["ts_recv"].astype(np.int64) - open_ns) / 6e10
