@@ -96,6 +96,16 @@ class Workspace:
         t0 = time.perf_counter()
         res = run_strategy(strat, st, mk, start=req.get("start") or None, end=req.get("end") or None)
         secs = time.perf_counter() - t0
+        nav = None
+        if req.get("capital") not in (None, ""):
+            from optbt.metrics.nav import nav_account
+            nav = nav_account(res, float(req["capital"]), float(req.get("nav_frac") or 1.0), bool(req.get("whole")))
+            res.daily["ret_unit"] = res.daily.ret  # per unit of roll-date notional, before NAV sizing
+            res.daily["ret"] = nav.ret
+        legs = None
+        if st.clock == "daily" and len(res.ledger):
+            from optbt.metrics.legs import leg_attribution
+            legs = leg_attribution(res, st, mk)
         r = res.daily.ret.groupby(res.daily.index.normalize()).sum()
         spy, cash = benchmark(mk, r.index)
         met = standard(r, spy, cash, res.ledger, hedge_shares=res.extra.get("hedge_shares"),
@@ -105,6 +115,15 @@ class Workspace:
         out.mkdir(parents=True)
         res.daily.to_parquet(out / "daily.parquet")
         res.ledger.to_parquet(out / "ledger.parquet")
+        if nav is not None:
+            nav.attrs = {}
+            nav.to_parquet(out / "nav.parquet")
+        if legs is not None:
+            if nav is not None:  # P&L into a snapshot is earned on the scale held before it
+                sc = nav.scale.shift(1).reindex(legs.ts).to_numpy()
+                num = [c for c in legs.columns if c not in ("ts", "leg")]
+                legs[num] = legs[num].mul(sc, axis=0)
+            legs.to_parquet(out / "legs.parquet")
         res.events.to_parquet(out / "events.parquet")
         meta = dict(res.meta, qa=res.qa, spec=spec, request={k: v for k, v in req.items() if k != "spec"},
                     created_at=datetime.now(timezone.utc).isoformat(timespec="seconds"), seconds=round(secs, 3),
@@ -152,6 +171,23 @@ class Workspace:
                     series=dict(dates=[str(x.date()) for x in sel], equity=[_f(x) for x in eq.reindex(sel)],
                                 drawdown=[_f(x) for x in drawdown(eq).reindex(sel)],
                                 spy=[_f(x) for x in es.reindex(sel)]))
+
+    def attribution(self, run_id: str) -> dict:
+        """Cumulative option P&L ($, before costs) by leg and by Greek, plus totals per leg x Greek."""
+        from optbt.metrics.attribution import BUCKETS
+        f = self.runs_dir / run_id / "legs.parquet"
+        if not f.exists():
+            return dict(available=False)
+        a = pd.read_parquet(f)
+        g = [*BUCKETS, "residual"]
+        by_leg = a.pivot_table(index="ts", columns="leg", values="actual", aggfunc="sum").fillna(0.0).cumsum()
+        by_gk = a.groupby("ts")[g].sum().cumsum()
+        step = max(1, len(by_gk) // 600)
+        sel = by_gk.index[::step].union(by_gk.index[[-1]])
+        tot = a.groupby("leg")[["actual", *g]].sum()
+        ser = lambda x: {str(c): [_f(v) for v in x[c].reindex(sel)] for c in x.columns}
+        return dict(available=True, dates=[str(x.date()) for x in sel], legs=ser(by_leg), greeks=ser(by_gk),
+                    table={str(k): {c: _f(v) for c, v in r.items()} for k, r in tot.iterrows()})
 
     def list_runs(self) -> list[dict]:
         out = []
@@ -231,6 +267,10 @@ def create_app(ws: Workspace, data=None, rv=None):
             raise
         except (ValueError, KeyError, NotImplementedError, FileNotFoundError) as e:
             raise HTTPException(status_code=400, detail=str(e)) from None
+
+    @app.get("/api/runs/{run_id}/attribution")
+    def attribution(run_id: str):
+        return ws.attribution(run_id)
 
     @app.get("/api/runs")
     def runs():

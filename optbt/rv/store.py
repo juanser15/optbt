@@ -57,16 +57,33 @@ def trading_days(day, expiry) -> np.ndarray:
     return np.busday_count(d + np.timedelta64(1, "D"), e + np.timedelta64(1, "D"), holidays=_HOL)
 
 
+def sync_itm_forward(b: pd.DataFrame, rate: float) -> pd.DataFrame:
+    """Reprice ITM rows (against F) that have a traded OTM partner at the same strike: C - P = exp(-rT) (F - K), floored
+    at intrinsic vs spot. A daily bar's ITM price can be hours stale; see optbt.data.sync. Adds `price_src`."""
+    k = ["day", "expiry", "strike"]
+    otm = np.where(b["type"] == "C", b.strike >= b.F, b.strike < b.F)
+    o = b.loc[otm, k + ["type", "ref"]].rename(columns={"ref": "_o"})
+    o["type"] = np.where(o["type"] == "C", "P", "C")
+    b = b.merge(o, on=k + ["type"], how="left", validate="one_to_one")
+    sg = np.where(b["type"] == "C", 1.0, -1.0)
+    px = b["_o"] + sg * np.exp(-rate * b.td / 252.0) * (b.F - b.strike)
+    px = np.maximum(px, sg * (b.spot - b.strike))
+    has = b["_o"].notna()
+    b["price_src"] = np.where(has, "parity", "trade")
+    b["ref"] = np.where(has, px, b.ref)
+    return b.drop(columns="_o")
+
+
 class MultiStore:
     """Per-root daily panels built from the monthly OPRA bars and forwards under `base` (base/month, base/prep)."""
 
-    def __init__(self, base: str, rate: float = 0.0, max_td: int = 260, max_logm: float = 0.5):
+    def __init__(self, base: str, rate: float = 0.0, month_dir: str = "month2", prep_dir: str = "prep2", max_td: int = 260, max_logm: float = 0.5):
         self.base = Path(base)
         self.rate, self.max_td, self.max_logm = float(rate), int(max_td), float(max_logm)
-        self.bars = sorted(glob.glob(str(self.base / "month" / "bars_*.parquet")))
-        self.fwds = sorted(glob.glob(str(self.base / "prep" / "fwd_*.parquet")))
+        self.bars = sorted(glob.glob(str(self.base / month_dir / "bars_*.parquet")))
+        self.fwds = sorted(glob.glob(str(self.base / prep_dir / "fwd_*.parquet")))
         if not self.bars or not self.fwds:
-            raise FileNotFoundError(f"no month/bars_*.parquet or prep/fwd_*.parquet under {self.base}")
+            raise FileNotFoundError(f"no {month_dir}/bars_*.parquet or {prep_dir}/fwd_*.parquet under {self.base}")
         self.cache = self.base / "cache"
         self.cache.mkdir(exist_ok=True)
         self._mem: dict[str, pd.DataFrame] = {}
@@ -91,7 +108,7 @@ class MultiStore:
 
     def _key(self, tag: str) -> str:
         h = hashlib.sha256((tag + "|" + "|".join(Path(f).name + str(Path(f).stat().st_size) for f in
-                                                  self.bars + self.fwds) + f"|{self.rate}|{self.max_td}|{self.max_logm}").encode())
+                                                  self.bars + self.fwds) + f"|sync1|{self.rate}|{self.max_td}|{self.max_logm}").encode())
         return h.hexdigest()[:16]
 
     # ---- panel -----------------------------------------------------------------------------------------------
@@ -141,6 +158,7 @@ class MultiStore:
         b["td"] = trading_days(b.day, b.expiry)
         b = b[(b.td >= 1) & (b.td <= self.max_td) & (b.ref > 0)]
         b = b[np.abs(np.log(b.strike / b.F)) <= self.max_logm].copy()
+        b = sync_itm_forward(b, self.rate)
         T = b.td.to_numpy() / 252.0
         r = self.rate
         F, K, typ, px = b.F.to_numpy(), b.strike.to_numpy(), b["type"].to_numpy(), b.ref.to_numpy().astype(float)

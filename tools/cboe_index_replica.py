@@ -108,9 +108,14 @@ def main(argv=None):
     ap.add_argument("--store", action="append", required=True, help="label=root")
     ap.add_argument("--idx", required=True); ap.add_argument("--out", required=True)
     ap.add_argument("--start", default=None); ap.add_argument("--end", default=None)
+    ap.add_argument("--european", action="store_true",
+                    help="no early assignment of the SPY calls, as in the SPX options the indices use")
     ap.add_argument("--costs", default="0,0", help="spread_frac,per_contract")
     a = ap.parse_args(argv)
     costs = tuple(float(x) for x in a.costs.split(","))
+    if a.european:
+        import optbt.engine.loop as loop
+        loop.EUROPEAN_ROOTS = loop.EUROPEAN_ROOTS | {"SPY"}
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
     R, series = {}, {}
     for idx in INDEXES:

@@ -14,6 +14,7 @@ from pathlib import Path
 import pandas as pd
 import pyarrow.dataset as ds
 
+from optbt.data.sync import sync_itm
 from optbt.data.adapters.databento_bar_store import BandCosts, consolidated_chain, write_store
 
 ap = argparse.ArgumentParser()
@@ -22,6 +23,8 @@ ap.add_argument("--root", required=True)
 ap.add_argument("--spot-root", help="market CSV name when it differs from the option root (SPXW -> SPX)")
 ap.add_argument("--market-csv", required=True)
 ap.add_argument("--out", required=True)
+ap.add_argument("--month-dir", default="month2")
+ap.add_argument("--european", action="store_true", help="cash-settled index root: no intrinsic floor")
 ap.add_argument("--max-dte", type=int, default=400)
 ap.add_argument("--half-frac", type=float, default=0.05)
 ap.add_argument("--min-half", type=float, default=0.01)
@@ -42,7 +45,7 @@ r = irx.Close.astype(float) / 100.0
 rate = lambda d: float(r.asof(pd.Timestamp(d)))
 qyield = lambda d: float(dv[(dv.index > pd.Timestamp(d) - pd.Timedelta(365, "D")) & (dv.index <= pd.Timestamp(d))].sum()
                          / spot.asof(pd.Timestamp(d)))
-files = sorted(glob.glob(f"{a.base}/month/bars_*.parquet"))
+files = sorted(glob.glob(f"{a.base}/{a.month_dir}/bars_*.parquet"))
 costs = BandCosts(a.half_frac, a.min_half)
 mans, prev = [], None
 for y in sorted({Path(f).stem[5:9] for f in files}):
@@ -51,6 +54,7 @@ for y in sorted({Path(f).stem[5:9] for f in files}):
     cb["day"] = pd.to_datetime(cb["day"]).astype("datetime64[ns]")
     cb["expiry"] = pd.to_datetime(cb["expiry"]).astype("datetime64[ns]")
     cb = cb[(cb.expiry - cb.day).dt.days <= a.max_dte]
+    cb = sync_itm(cb, spot, rate, dv, european=a.european)
     both = cb if prev is None else pd.concat([prev, cb], ignore_index=True)
     ch = consolidated_chain(both, spot, rate, qyield, costs, root=a.root)
     ch = ch[ch["ts"].dt.year == int(y)]

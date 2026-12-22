@@ -89,7 +89,7 @@ table.years th,table.years td{text-align:center!important}
     <div class="row"><label style="width:40px">Clock</label><select id="clock" style="flex:1"></select></div>
     <div class="row"><label>From</label><input type="date" id="start"><label>to</label><input type="date" id="end"></div>
     <div class="row"><label title="Load only contracts up to this many days to expiry (needed for the 1m clock)">Max DTE to load</label><input type="number" id="maxdte" min="0" placeholder="all">
-      <label>Account</label><select id="mode"><option value="standalone">options + T-bills</option><option value="overlay">SPY + overlay</option></select></div>
+      <label>Account</label><select id="mode"><option value="standalone">options + T-bills</option><option value="overlay">underlying + overlay</option></select></div>
   </div>
 
   <div class="sec"><h3>When</h3>
@@ -104,6 +104,7 @@ table.years th,table.years td{text-align:center!important}
 
   <div class="sec"><h3>Sizing, hedge, exits</h3>
     <div class="row"><label>Contracts</label><input type="number" id="contracts" value="1" min="0.01" step="any"><label>Delta hedge</label><select id="hedge"><option value="none">none</option><option value="daily">daily</option></select></div>
+    <div class="row"><label title="Blank: fixed contracts, returns on roll-date notional. Set it to size every roll as a share of the account">Account $</label><input type="number" id="capital" min="1" step="any" placeholder="fixed contracts" style="width:120px"><label>× NAV</label><input type="number" id="navfrac" value="1" min="0.01" step="0.1" title="notional at each roll as a multiple of NAV"></div>
     <div class="row"><label>Settle at</label><select id="settle"><option value="snapshot">last snapshot</option><option value="close">official close</option></select></div>
     <div class="row"><label title="Close and stay flat until the next entry when P&L reaches +TP×|entry| or −SL×|entry|">Exit: TP ×</label><input type="number" id="tp" step="any" placeholder="—"><label>SL ×</label><input type="number" id="sl" step="any" placeholder="—"></div>
     <div class="row"><label>Costs: spread ×</label><input type="number" id="sf" value="0.25" step="0.05" min="0" max="1"><label>$/contract</label><input type="number" id="pc" value="0.65" step="0.05" min="0"></div>
@@ -122,6 +123,12 @@ table.years th,table.years td{text-align:center!important}
     <div id="eq" class="chart"></div>
     <h2 style="margin:10px 0 4px">Drawdown</h2>
     <div id="dd" class="chart small"></div>
+  </div>
+  <div class="card" id="attCard" style="margin-bottom:12px;display:none">
+    <div class="flex"><h2 style="margin:0">Option P&amp;L by <select id="attBy"><option value="legs">leg</option><option value="greeks">Greek</option></select></h2><span class="muted" id="attName"></span></div>
+    <div id="att" class="chart"></div>
+    <div style="overflow-x:auto"><table class="runs" id="attTab"></table></div>
+    <div class="muted" style="font-size:11px;margin-top:6px">Cumulative $, before trading costs and stock hedge. Legs add up to the engine's option P&amp;L; Greeks plus residual add up to each leg.</div>
   </div>
   <div class="card" style="overflow-x:auto">
     <div class="flex"><h2 style="margin:0">Runs <span class="pill" id="nruns">0</span></h2>
@@ -200,7 +207,7 @@ function kpis(r){
   if(!r){$("kpis").innerHTML="";$("ev").innerHTML="";return}
   const m=r.metrics,b=r.benchmark,cells=[["CAGR",pct(m.cagr),pct(b.cagr)],["Sharpe",num(m.sharpe),num(b.sharpe)],["Volatility",pct(m.vol),pct(b.vol)],
    ["Max drawdown",pct(m.max_dd),pct(b.max_dd)],["Worst month",pct(m.worst_month),pct(b.worst_month)],["Trades",m.trades.toLocaleString(),""]];
-  $("kpis").innerHTML=cells.map(([l,v,bv])=>`<div class="kpi"><div class="l">${l}</div><div class="v">${v}</div><div class="n">${bv?"SPY "+bv:esc(r.name)}</div></div>`).join("");
+  $("kpis").innerHTML=cells.map(([l,v,bv])=>`<div class="kpi"><div class="l">${l}</div><div class="v">${v}</div><div class="n">${bv?esc((r.spec||{}).underlying||"SPY")+" "+bv:esc(r.name)}</div></div>`).join("");
   const ev=Object.entries(r.events||{}).map(([k,v])=>`${k} <b>${v}</b>`).join(" · ");
   const short=m.years!=null&&m.years<0.25?` · <span style="color:var(--bad)">short sample (${Math.round(m.years*365)} days): annualized figures are not meaningful</span>`:"";
   $("ev").innerHTML=`<b>${esc(r.name)}</b> · ${m.start} → ${m.end} · ${r.seconds??"–"} s`+(ev?` · ${ev}`:"")+short+
@@ -216,10 +223,23 @@ function plot(){
     eq.push({x:s.dates,y:s.equity,name:r.name,line:{color:c,width:1.8},hovertemplate:"%{y:.3f}"});
     dd.push({x:s.dates,y:s.drawdown.map(v=>v==null?null:v*100),name:r.name,line:{color:c,width:1.4},fill:"tozeroy",fillcolor:c+"14",hovertemplate:"%{y:.1f}%",showlegend:false});});
   if(shown.length){const r=shown[0],s=r.series;
-    eq.push({x:s.dates,y:s.spy,name:"SPY",line:{color:BENCH,width:1.4,dash:"dot"},hovertemplate:"%{y:.3f}"});
-    let pk=-Infinity;dd.push({x:s.dates,y:s.spy.map(v=>{pk=Math.max(pk,v,1);return (v/pk-1)*100}),name:"SPY",line:{color:BENCH,width:1.2,dash:"dot"},hovertemplate:"%{y:.1f}%",showlegend:false});}
+    eq.push({x:s.dates,y:s.spy,name:(r.spec||{}).underlying||"SPY",line:{color:BENCH,width:1.4,dash:"dot"},hovertemplate:"%{y:.3f}"});
+    let pk=-Infinity;dd.push({x:s.dates,y:s.spy.map(v=>{pk=Math.max(pk,v,1);return (v/pk-1)*100}),name:(r.spec||{}).underlying||"SPY",line:{color:BENCH,width:1.2,dash:"dot"},hovertemplate:"%{y:.1f}%",showlegend:false});}
   Plotly.react("eq",eq,{...L,yaxis:{...L.yaxis,type:$("logy").checked?"log":"linear"}},{displayModeBar:false,responsive:true});
   Plotly.react("dd",dd,{...L,showlegend:false,yaxis:{...L.yaxis,ticksuffix:"%"}},{displayModeBar:false,responsive:true});
+}
+async function attribution(r){
+  const card=$("attCard");if(!r){card.style.display="none";return}
+  const a=await (await fetch(`/api/runs/${r.id}/attribution`)).json();
+  if(!a.available){card.style.display="none";return}
+  card.style.display="";$("attName").textContent=r.name;
+  const draw=()=>{const g=a[$("attBy").value];
+    Plotly.react("att",Object.entries(g).map(([k,v],i)=>({x:a.dates,y:v,name:k,line:{color:k==="residual"?"#98a2b3":PAL[i%PAL.length],width:1.5,dash:k==="residual"?"dot":"solid"},hovertemplate:"%{y:$,.0f}"})),
+    {margin:{l:64,r:14,t:8,b:28},hovermode:"x unified",paper_bgcolor:"#fff",plot_bgcolor:"#fff",font:{size:11,family:"Inter,system-ui"},xaxis:{gridcolor:"#eef0f3",type:"date"},
+     yaxis:{gridcolor:"#eef0f3",zerolinecolor:"#d0d5db",tickformat:"$,.0f"},legend:{orientation:"h",y:1.12,x:0},showlegend:true},{displayModeBar:false,responsive:true})};
+  $("attBy").onchange=draw;draw();
+  const cols=["actual","delta","gamma","vega","vanna","volga","theta","residual"],f=v=>v==null?"–":(v<0?"−$":"$")+Math.abs(Math.round(v)).toLocaleString();
+  $("attTab").innerHTML=`<tr><th>Leg</th>${cols.map(c=>`<th>${c==="actual"?"total":c}</th>`).join("")}</tr>`+Object.entries(a.table).map(([k,t])=>`<tr><td>${esc(k)}</td>${cols.map(c=>`<td>${f(t[c])}</td>`).join("")}</tr>`).join("");
 }
 function table(){
   const key=r=>{const m=r.metrics||{};return SORT.k==="name"?r.name:SORT.k==="mode"?r.mode:SORT.k==="period"?(m.start||""):m[SORT.k]};
@@ -228,22 +248,22 @@ function table(){
     if(r.error)return `<tr><td></td><td colspan="9">${esc(r.name)} <span class="muted">· ${esc(r.error)}</span></td></tr>`;
     return `<tr><td><input type="checkbox" data-id="${r.id}" ${sel.has(r.id)?"checked":""}></td>
      <td><span class="sw" style="background:${c}"></span>${esc(r.name)}<span class="pill">${esc(r.store)} · ${esc(r.clock)}${runMode(r)?" · "+esc(runMode(r)):""}</span></td>
-     <td>${r.mode==="overlay"?"SPY + overlay":"options + bills"}</td><td>${pct(m.cagr)}</td><td>${num(m.sharpe)}</td><td>${pct(m.vol)}</td>
+     <td>${r.mode==="overlay"?esc((r.spec||{}).underlying||"SPY")+" + overlay":"options + bills"}</td><td>${pct(m.cagr)}</td><td>${num(m.sharpe)}</td><td>${pct(m.vol)}</td>
      <td>${pct(m.max_dd)}</td><td>${pct(m.worst_month)}</td><td>${(m.trades??0).toLocaleString()}</td><td class="muted">${m.start} → ${m.end}</td></tr>`}).join("");
   $("nruns").textContent=RUNS.length;
   $("runs").querySelectorAll("input[type=checkbox]").forEach(cb=>cb.onchange=()=>{cb.checked?sel.add(cb.dataset.id):sel.delete(cb.dataset.id);plot();
-    kpis(RUNS.find(r=>r.id===[...sel][sel.size-1]))});
+    const cur=RUNS.find(r=>r.id===[...sel][sel.size-1]);kpis(cur);attribution(cur)});
 }
 async function refresh(focus){
   RUNS=await (await fetch("/api/runs")).json();
   if(focus){sel.clear();sel.add(focus)}  // a fresh run is shown alone; tick others to compare
   [...sel].forEach(id=>{if(!RUNS.some(r=>r.id===id))sel.delete(id)});
-  table();plot();kpis(RUNS.find(r=>r.id===(focus||[...sel][sel.size-1])));
+  table();plot();const cur=RUNS.find(r=>r.id===(focus||[...sel][sel.size-1]));kpis(cur);attribution(cur);
 }
 async function run(){
   $("err").textContent="";document.querySelectorAll(".bad").forEach(e=>e.classList.remove("bad"));
   const body={store:$("store").value,clock:$("clock").value,start:$("start").value||null,end:$("end").value||null,
-    max_dte:$("maxdte").value===""?null:$("maxdte").value,mode:$("mode").value,name:$("name").value||$("preset").value||"run",spec:spec()};
+    max_dte:$("maxdte").value===""?null:$("maxdte").value,mode:$("mode").value,capital:$("capital").value||null,nav_frac:$("navfrac").value||1,name:$("name").value||$("preset").value||"run",spec:spec()};
   $("runBtn").disabled=true;$("runBtn").textContent="Running…";
   try{const r=await fetch("/api/run",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
     const j=await r.json();
@@ -330,7 +350,7 @@ init();
   <div class="sec"><h3>Parameters</h3><div class="kv" id="rvParams"></div>
     <div class="muted" style="font-size:11px;margin-top:6px" id="rvRootsHint"></div></div>
   <div class="sec"><h3>Data &amp; account</h3>
-    <div class="row"><label>From</label><input type="date" id="rvStart" value="2013-06-01"><label>to</label><input type="date" id="rvEnd" value="2021-09-30"></div>
+    <div class="row"><label>From</label><input type="date" id="rvStart" value="2013-06-01"><label>to</label><input type="date" id="rvEnd" value="2026-12-04"></div>
     <div class="row"><label>NAV $</label><input type="number" id="rvNav" value="1000000" style="width:110px"><label>Delta hedge</label><select id="rvHedge"><option value="1">daily, per underlying</option><option value="0">none</option></select></div>
   </div>
   <div class="sec"><h3>Costs</h3>

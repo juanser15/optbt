@@ -25,7 +25,7 @@ from optbt.data.manifest import write_manifests
 from optbt.engine.bars import EXECUTION_MODE, consolidate
 from optbt.pricing.bs import bs_greeks, implied_vol
 
-ADAPTER_VERSION = "databento-bars-1"
+ADAPTER_VERSION = "databento-bars-2"  # 2: ITM prices synchronised with the close (optbt.data.sync)
 PRICE_BASIS = "bar_venue_median_close_band"
 YEAR_SEC = 365 * 86400.0
 
@@ -90,7 +90,7 @@ def consolidated_chain(cb: pd.DataFrame, spot_close: pd.Series, rate, qyield, co
         "iv": ch["iv"], "delta": ch["delta"], "gamma": ch["gamma"], "vega": ch["vega"], "theta": ch["theta"],
         "oi": ch["oi"].astype("Int64"), "spot_bid": S, "spot_ask": S, "multiplier": 100.0,
         "iv_source": "computed_bsm_bar_prev_session", "price_basis": PRICE_BASIS, "execution_mode": EXECUTION_MODE,
-        "ref": ch["ref"], "venue_lo": ch["lo"], "venue_hi": ch["hi"], "volume": ch["volume"], "venues": ch["venues"],
+        "ref": ch["ref"], "price_src": ch["price_src"] if "price_src" in ch else "trade", "venue_lo": ch["lo"], "venue_hi": ch["hi"], "volume": ch["volume"], "venues": ch["venues"],
         "greeks_asof": ch["greeks_asof"], "multiplier_source": "assumed_standard_root",
     })
     out = out[np.isfinite(out["spot_bid"])]
