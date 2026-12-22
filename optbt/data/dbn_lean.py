@@ -27,20 +27,25 @@ class DailyBars:
         self.version = ver
         md = self._read(n)
         self.cstr = 22 if ver == 1 else struct.unpack_from("<H", md, 45)[0]
+        self.start = np.datetime64(struct.unpack_from("<Q", md, 18)[0], "ns")
         self.schema = struct.unpack_from("<H", md, 16)[0]
         self._md = md
 
     def _read(self, n: int) -> bytes:
-        out = bytearray()
-        while len(out) < n:
-            b = self._r.read(n - len(out))
-            if not b:
+        out = bytearray(n)
+        view, k = memoryview(out), 0
+        while k < n:
+            m = self._r.readinto(view[k:])
+            if not m:
                 raise EOFError("truncated DBN file")
-            out += b
-        return bytes(out)
+            k += m
+        view.release()
+        return out
 
-    def mappings(self):
-        """(osi, instrument_id, start, end): osi (n, 21) uint8, dates as int YYYYMMDD; end exclusive. 21-char symbols."""
+    def mappings(self, keep=None):
+        """Symbols once, intervals compactly: (osi (S, 21) uint8, sym index u4, instrument_id u4, start u4, end u4), dates
+        as int YYYYMMDD, end exclusive. Only full 21-character symbols; keep(bytes) -> bool drops symbols early (since 2025
+        an OPRA id can change daily: one month holds tens of millions of intervals)."""
         md, w = self._md, self.cstr
         p = 100
         p += 4 + struct.unpack_from("<I", md, p)[0]
@@ -48,26 +53,29 @@ class DailyBars:
             p += 4 + w * struct.unpack_from("<I", md, p)[0]
         n = struct.unpack_from("<I", md, p)[0]
         p += 4
-        ids, st, en, sy = array("I"), array("I"), array("I"), bytearray()
+        six, ids, st, en, sy, ns = array("I"), array("I"), array("I"), array("I"), bytearray(), 0
         u4, dates = struct.Struct("<I"), struct.Struct("<II")
         for _ in range(n):
-            sym = md[p:p + 21]
+            sym = bytes(md[p:p + 21])
             full = md[p + 21] == 0 and md[p + 20] != 0
-            p += w
-            k = u4.unpack_from(md, p)[0]
-            p += 4
-            for _ in range(k):
-                a, b = dates.unpack_from(md, p)
-                if full:
+            k = u4.unpack_from(md, p + w)[0]
+            p += w + 4
+            if full and (keep is None or keep(sym)):
+                sy += sym
+                for _ in range(k):
+                    a, b = dates.unpack_from(md, p)
                     q = p + 8
-                    ids.append(int(md[q:md.index(b"\0", q)]))
-                    st.append(a); en.append(b); sy.extend(sym)
-                p += 8 + w
+                    six.append(ns); ids.append(int(md[q:md.index(0, q)])); st.append(a); en.append(b)
+                    p += 8 + w
+                ns += 1
+            else:
+                p += k * (8 + w)
         if p != len(md) and any(md[p:]):
             raise ValueError("DBN metadata not fully consumed")
         self._md = b""
-        return (np.frombuffer(bytes(sy), np.uint8).reshape(-1, 21), np.array(ids, np.uint32), np.array(st, np.uint32),
-                np.array(en, np.uint32))
+        del md
+        u = lambda x: np.frombuffer(x, np.uint32)
+        return np.frombuffer(bytes(sy), np.uint8).reshape(-1, 21), u(six), u(ids), u(st), u(en)
 
     def records(self, count: int = 1_000_000):
         sz, rest = OHLCV.itemsize, b""

@@ -31,23 +31,22 @@ def sha256(p: str) -> str:
     return h.hexdigest()
 
 
-def mapping(store: DailyBars, max_dte: int) -> pd.DataFrame:
-    """instrument_id valid over [start, end) -> contract fields parsed from the OSI symbol bytes; standard roots only."""
-    B, ids, st, en = store.mappings()
-    dt = lambda y, m, d: (((y - 1970).astype("datetime64[Y]").astype("datetime64[M]") + (m - 1)).astype("datetime64[D]") + (d - 1))
-    day = lambda x: dt((x // 10000).astype(np.int64), (x // 100 % 100).astype(np.int64), (x % 100).astype(np.int64))
-    st, en = day(st), day(en)
+def contracts(store: DailyBars, max_dte: int):
+    """(contract frame, contract index, instrument_id, start, end): standard roots whose expiry lies within max_dte of the
+    file's month; the interval arrays point into the frame."""
+    lo = pd.Timestamp(store.start).strftime("%y%m%d").encode()
+    hi = (pd.Timestamp(store.start) + pd.Timedelta(max_dte + 40, "D")).strftime("%y%m%d").encode()
+    dig = frozenset(b"0123456789")
+    B, six, ids, st, en = store.mappings(lambda s: s[:6].rstrip()[-1] not in dig and lo <= s[6:12] <= hi)
     dg = B[:, 6:12].astype(np.int64) - 48
-    exp = dt(2000 + dg[:, 0] * 10 + dg[:, 1], dg[:, 2] * 10 + dg[:, 3], dg[:, 4] * 10 + dg[:, 5])
+    exp = ((30 + dg[:, 0] * 10 + dg[:, 1]).astype("datetime64[Y]").astype("datetime64[M]") + (dg[:, 2] * 10 + dg[:, 3] - 1)
+           ).astype("datetime64[D]") + (dg[:, 4] * 10 + dg[:, 5] - 1)
     root = pd.Series(np.ascontiguousarray(B[:, :6]).view("S6").ravel()).astype("category")
-    names = [c.decode().strip() for c in root.cat.categories]
-    std = np.array([not n[-1:].isdigit() for n in names])[root.cat.codes.to_numpy()]
-    ok = std & (exp > st) & ((exp - en).astype(np.int64) < max_dte)
-    k = (B[ok, 13:21].astype(np.int64) - 48) @ (10 ** np.arange(7, -1, -1))
-    ns = "datetime64[ns]"
-    return pd.DataFrame({"instrument_id": ids[ok], "start": st[ok].astype(ns), "end": en[ok].astype(ns), "expiry": exp[ok].astype(ns),
-                         "type": pd.Categorical.from_codes((B[ok, 12] == 80).astype(np.int8), ["C", "P"]),
-                         "strike": k / 1000.0, "root": root.cat.rename_categories(names)[ok].array})
+    k = (B[:, 13:21].astype(np.int64) - 48) @ (10 ** np.arange(7, -1, -1))
+    C = pd.DataFrame({"root": root.cat.rename_categories([c.decode().strip() for c in root.cat.categories]),
+                      "expiry": exp.astype("datetime64[ns]"),
+                      "type": pd.Categorical.from_codes((B[:, 12] == 80).astype(np.int8), ["C", "P"]), "strike": k / 1000.0})
+    return C, six, ids, st, en
 
 
 def main(argv=None):
@@ -66,14 +65,28 @@ def main(argv=None):
     if sha256(a.raw) != a.sha:
         raise SystemExit(f"{a.raw}: sha256 mismatch")
     store = DailyBars(a.raw)
-    mp = mapping(store, a.max_dte)
+    C, six, ids, st, en = contracts(store, a.max_dte)
     # the file is sorted by session: aggregate each session as soon as the next one starts, so memory stays at ~1 day
-    done, buf, n, last = [], [], 0, None
+    done, buf, n, last, ambiguous = [], [], 0, None, {}
 
     def flush(x: pd.DataFrame) -> None:
         g = x.groupby(["day", "instrument_id"], sort=False)
-        done.append(g.agg(ref=("close", "median"), lo=("close", "min"), hi=("close", "max"), volume=("volume", "sum"),
-                          venues=("publisher_id", "nunique")).reset_index())
+        z = g.agg(ref=("close", "median"), lo=("close", "min"), hi=("close", "max"), volume=("volume", "sum"),
+                  venues=("publisher_id", "nunique")).reset_index()
+        for d, q in z.groupby("day"):           # each session joins only the ids valid that day
+            n8 = int(d.strftime("%Y%m%d"))
+            v = np.flatnonzero((st <= n8) & (en > n8))
+            m = pd.DataFrame({"instrument_id": ids[v], "k": six[v]})
+            dup = m.instrument_id.duplicated(keep=False)
+            if dup.any():  # overlapping vendor intervals: which contract the bar belongs to is unknown, so drop it
+                if dup.mean() > 0.02:
+                    raise SystemExit(f"{d.date()}: {dup.mean():.1%} of instrument ids map to two contracts")
+                ambiguous[str(d.date())] = int(m.instrument_id[dup].nunique())
+                m = m[~dup]
+            q = q.merge(m, on="instrument_id", how="inner")
+            q = pd.concat([q[["day", "ref", "lo", "hi", "volume", "venues"]], C.take(q.k.to_numpy()).reset_index(drop=True)], axis=1)
+            dte = (q["expiry"] - q["day"]).dt.days
+            done.append(q[(dte >= 1) & (dte <= a.max_dte)])
 
     for r in store.records():
         n += len(r)
@@ -91,14 +104,8 @@ def main(argv=None):
             buf = []
         buf.append(x[~old])
     flush(pd.concat(buf, ignore_index=True))
-    agg = pd.concat(done, ignore_index=True)
+    c = pd.concat(done, ignore_index=True)[["day", "root", "expiry", "type", "strike", "ref", "lo", "hi", "volume", "venues"]]
     del done, buf
-    mp = mp[mp["instrument_id"].isin(agg["instrument_id"].unique())]
-    agg = agg.merge(mp, on="instrument_id", how="inner")
-    agg = agg[(agg["day"] >= agg["start"]) & (agg["day"] < agg["end"])]
-    dte = (agg["expiry"] - agg["day"]).dt.days
-    c = agg.loc[(dte >= 1) & (dte <= a.max_dte), ["day", "root", "expiry", "type", "strike", "ref", "lo", "hi", "volume",
-                                                    "venues"]]
     if c.duplicated(["day", "root", "expiry", "type", "strike"]).any():
         raise SystemExit("two instrument ids map to one contract-day")
     vol = c.groupby("root", observed=True).volume.sum().sort_values(ascending=False)
@@ -116,7 +123,7 @@ def main(argv=None):
     c.to_parquet(tmp, index=False)
     tmp.rename(out / f"bars_{month}.parquet")
     rec = dict(file=os.path.basename(a.raw), sha256=a.sha, bytes=a.bytes, decoded_rows=n, kept_rows=len(c),
-               roots=len(keep), roots_total=int(len(vol)), days=int(c.day.nunique()), secs=round(time.time() - t0, 1),
+               roots=len(keep), roots_total=int(len(vol)), days=int(c.day.nunique()), ambiguous_ids_dropped=ambiguous, secs=round(time.time() - t0, 1),
                top_volume_share=round(float(vol.iloc[: a.top].sum() / vol.sum()), 4))
     (out / f"receipt_{month}.json").write_text(json.dumps(rec))
     if not a.keep_raw:
