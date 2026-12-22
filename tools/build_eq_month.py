@@ -57,37 +57,51 @@ def main(argv=None):
         raise SystemExit(f"{a.raw}: sha256 mismatch")
     store = db.DBNStore.from_file(a.raw)
     mp = mapping(store)
-    parts, n = [], 0
-    for df in store.to_df(count=2_000_000, map_symbols=False):
+    # the file is sorted by session: aggregate each session as soon as the next one starts, so memory stays at ~1 day
+    done, buf, n, last = [], [], 0, None
+
+    def flush(x: pd.DataFrame) -> None:
+        g = x.groupby(["day", "instrument_id"], sort=False)
+        done.append(g.agg(ref=("close", "median"), lo=("close", "min"), hi=("close", "max"), volume=("volume", "sum"),
+                          venues=("publisher_id", "nunique")).reset_index())
+
+    for df in store.to_df(count=1_000_000, map_symbols=False):
         n += len(df)
         day = df.index.tz_convert("UTC").tz_localize(None).normalize()
-        parts.append(pd.DataFrame({"day": day.values, "instrument_id": df["instrument_id"].to_numpy(np.uint32),
-                                   "publisher_id": df["publisher_id"].to_numpy(np.uint16),
-                                   "close": df["close"].to_numpy(np.float64),
-                                   "volume": df["volume"].to_numpy(np.int64)}))
-    b = pd.concat(parts, ignore_index=True)
-    del parts
-    if b["close"].isna().any() or (b["close"] < 0).any():
-        raise SystemExit("ohlcv-1d close has NaN or negative values")
-    g = b.groupby(["day", "instrument_id"], sort=False)
-    agg = g.agg(ref=("close", "median"), lo=("close", "min"), hi=("close", "max"), volume=("volume", "sum"),
-                venues=("publisher_id", "nunique")).reset_index()
-    del b, g
+        x = pd.DataFrame({"day": day.values, "instrument_id": df["instrument_id"].to_numpy(np.uint32),
+                          "publisher_id": df["publisher_id"].to_numpy(np.uint16),
+                          "close": df["close"].to_numpy(np.float64), "volume": df["volume"].to_numpy(np.int64)})
+        if x["close"].isna().any() or (x["close"] < 0).any():
+            raise SystemExit("ohlcv-1d close has NaN or negative values")
+        if not x["day"].is_monotonic_increasing or (last is not None and x["day"].iloc[0] < last):
+            raise SystemExit("file is not sorted by session")
+        last = x["day"].iloc[-1]
+        old = x["day"] < last
+        if old.any() or (buf and buf[-1]["day"].iloc[-1] < last):
+            flush(pd.concat([*buf, x[old]], ignore_index=True))
+            buf = []
+        buf.append(x[~old])
+    flush(pd.concat(buf, ignore_index=True))
+    agg = pd.concat(done, ignore_index=True)
+    del done, buf
+    mp = mp[mp["instrument_id"].isin(agg["instrument_id"].unique())]
+    s = mp["symbol"]                      # parse each symbol once, with compact dtypes, before joining the bars
+    mp = pd.DataFrame({"instrument_id": mp["instrument_id"].astype(np.uint32), "start": mp["start"], "end": mp["end"],
+                       "expiry": pd.to_datetime("20" + s.str[6:12], format="%Y%m%d"),
+                       "type": s.str[12].astype("category"), "strike": s.str[13:].astype(int) / 1000.0,
+                       "root": s.str[:6].str.strip().astype("category")})
     agg = agg.merge(mp, on="instrument_id", how="inner")
     agg = agg[(agg["day"] >= agg["start"]) & (agg["day"] < agg["end"])]
-    s = agg["symbol"]
-    agg["expiry"] = pd.to_datetime("20" + s.str[6:12], format="%Y%m%d")
-    agg["type"] = s.str[12]
-    agg["strike"] = s.str[13:].astype(int) / 1000.0
-    agg["root"] = s.str[:6].str.strip()
     dte = (agg["expiry"] - agg["day"]).dt.days
     c = agg.loc[(dte >= 1) & (dte <= a.max_dte), ["day", "root", "expiry", "type", "strike", "ref", "lo", "hi", "volume",
                                                     "venues"]]
     if c.duplicated(["day", "root", "expiry", "type", "strike"]).any():
         raise SystemExit("two instrument ids map to one contract-day")
-    vol = c.groupby("root").volume.sum().sort_values(ascending=False)
+    vol = c.groupby("root", observed=True).volume.sum().sort_values(ascending=False)
     keep = vol.index[: a.top]
-    c = c[c.root.isin(keep)].sort_values(["day", "root", "expiry", "type", "strike"]).reset_index(drop=True)
+    c = c[c.root.isin(keep)]
+    c["root"], c["type"] = c["root"].astype(str), c["type"].astype(str)
+    c = c.sort_values(["day", "root", "expiry", "type", "strike"]).reset_index(drop=True)
     for col in ("ref", "lo", "hi"):
         c[col] = c[col].astype("float32")
     c["venues"] = c["venues"].astype("int16")

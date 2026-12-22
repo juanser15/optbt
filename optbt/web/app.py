@@ -344,7 +344,7 @@ def create_app(ws: Workspace, data=None, rv=None):
 
 def serve(stores: dict[str, str], runs_dir: str, reports_dir: str, host: str = "127.0.0.1", port: int = 8765,
           data_dir: str | None = None, multi: str | None = None, rv_runs: str = "runs/rv",
-          cost_table: str | None = None):
+          cost_table: str | None = None, minute: str | None = None, market: str | None = None):
     import uvicorn
 
     from optbt.web.data_jobs import DataLoader
@@ -353,5 +353,5 @@ def serve(stores: dict[str, str], runs_dir: str, reports_dir: str, host: str = "
     rv = None
     if multi:
         from optbt.web.rv_api import RVWorkspace
-        rv = RVWorkspace(multi, rv_runs, cost_table or str(Path(multi) / "costs_2026.parquet"))
+        rv = RVWorkspace(multi, rv_runs, cost_table or str(Path(multi) / "costs_2026.parquet"), minute, market)
     uvicorn.run(create_app(ws, dl, rv), host=host, port=port, log_level="warning")

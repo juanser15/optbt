@@ -353,15 +353,19 @@ init();
     <div class="row"><label>From</label><input type="date" id="rvStart" value="2013-06-01"><label>to</label><input type="date" id="rvEnd" value="2026-12-04"></div>
     <div class="row"><label>NAV $</label><input type="number" id="rvNav" value="1000000" style="width:110px"><label>Delta hedge</label><select id="rvHedge"><option value="1">daily, per underlying</option><option value="0">none</option></select></div>
   </div>
-  <div class="sec"><h3>Costs</h3>
+  <div class="sec" id="rvCosts"><h3>Costs</h3>
     <div class="row"><label>Spreads</label><select id="rvCm"><option value="table">2026 quotes, per name</option><option value="flat">flat by delta bucket</option></select><label>× scale</label><input type="number" id="rvScale" value="1" step="0.25" min="0"></div>
     <div class="row" id="rvFlat" style="display:none"><label>half-spread body</label><input type="number" id="rvBody" value="0.02" step="0.005"><label>shoulder</label><input type="number" id="rvSh" value="0.04" step="0.005"><label>wing</label><input type="number" id="rvWing" value="0.08" step="0.005"></div>
     <div class="row"><label>$/contract</label><input type="number" id="rvComm" value="0.65" step="0.05"><label>hedge bp</label><input type="number" id="rvHbp" value="1" step="0.5"></div>
   </div>
+  <div class="sec" id="rvExec" style="display:none"><h3>Execution</h3>
+    <div class="row"><label title="minutes between the decision and the fill">Fill after (min)</label><input type="number" id="xLat" value="1" min="1" step="1"><label title="share of the displayed bid/ask size one order may take per minute">Max share of size</label><input type="number" id="xSize" value="1" min="0.01" max="1" step="0.1"></div>
+    <div class="row"><label title="extra dollars per share on every option fill, beyond crossing the spread">Extra slippage $</label><input type="number" id="xSlip" value="0" min="0" step="0.01"><label>Hedge cost bp</label><input type="number" id="xHbp" value="0.25" min="0" step="0.05"></div>
+    <div class="desc">Buys pay the ask, sells get the bid. Every position is closed the same day.</div></div>
   <div class="row"><input id="rvName" class="w" placeholder="Run name" style="flex:1"><button class="primary" id="rvRun">Run</button></div>
   <div class="muted" id="rvState" style="margin-top:6px"></div>
   <div class="err" id="rvErr"></div>
-  <div class="desc" style="margin-top:10px">Decide at the close of t with data up to t, fill at the close of t+1. Prices are daily
+  <div class="desc" id="rvFoot" style="margin-top:10px">Decide at the close of t with data up to t, fill at the close of t+1. Prices are daily
   trade bars (median venue close); a contract with no trade is filled the next session. Returns are excess over cash.</div>
 </div>
 </section>
@@ -373,8 +377,8 @@ init();
     <div id="rvEq" class="chart"></div><div id="rvDd" class="chart small"></div>
   </div>
   <div class="card" style="margin-bottom:12px">
-    <h2>Cumulative P&amp;L by leg (net of costs) and hedge</h2><div id="rvTags" class="chart"></div>
-    <h2 style="margin-top:10px">Net vega by underlying ($ per vol point)</h2><div id="rvVega" class="chart small"></div>
+    <h2>Where the P&amp;L comes from (cumulative $)</h2><div id="rvTags" class="chart"></div>
+    <h2 id="rvVegaH" style="margin-top:10px">Net vega by underlying ($ per vol point)</h2><div id="rvVega" class="chart small"></div>
   </div>
   <div class="card" style="margin-bottom:12px;overflow-x:auto">
     <h2>Calendar-year returns</h2><div id="rvYears"></div>
@@ -397,7 +401,7 @@ const PAL=['#257de0','#c9522b','#00875a','#8a5cd1','#d19a00','#2a9d8f','#e76f51'
 const LAY={margin:{l:52,r:12,t:6,b:28},paper_bgcolor:'#fff',plot_bgcolor:'#fff',font:{size:11,color:'#1f2328'},
   xaxis:{gridcolor:'#f0f2f4'},yaxis:{gridcolor:'#f0f2f4',zerolinecolor:'#d0d5da'},legend:{orientation:'h',y:1.12},hovermode:'x unified'};
 const CFG={displayModeBar:false,responsive:true};
-let INFO=null, overlay=new Set(), cache={};
+let HINT='',INFO=null, overlay=new Set(), cache={};
 $('tSys').onclick=()=>{$('paneSys').style.display='';$('paneRV').style.display='none';$('tSys').classList.add('on');$('tRV').classList.remove('on');};
 $('tRV').onclick=()=>{$('paneSys').style.display='none';$('paneRV').style.display='';$('tRV').classList.add('on');$('tSys').classList.remove('on');
   if(!INFO)init(); window.dispatchEvent(new Event('resize'));};
@@ -405,15 +409,22 @@ $('rvCm').onchange=()=>{$('rvFlat').style.display=$('rvCm').value==='flat'?'':'n
 async function init(){
   const r=await fetch('/api/rv/info'); INFO=await r.json();
   if(!INFO.enabled){$('rvOff').style.display='';$('rvRun').disabled=true;return;}
-  $('rvStrat').innerHTML=INFO.strategies.map(s=>`<option value="${s.key}">${s.title}</option>`).join('');
-  $('rvStrat').onchange=renderParams; renderParams();
-  $('rvRootsHint').textContent=`Underlyings: any of the ${INFO.roots.length} most traded names in the OPRA bars (${INFO.coverage.first} to ${INFO.coverage.last}), e.g. ${INFO.roots.slice(0,14).join(', ')}.`;
+  const G={rv:'Relative value',signal:'Signal',intraday:'Intraday (1-minute quotes)'};
+  $('rvStrat').innerHTML=Object.entries(G).map(([k,l])=>{const o=INFO.strategies.filter(s=>s.kind===k);
+    return o.length?`<optgroup label="${l}">${o.map(s=>`<option value="${s.key}">${s.title}</option>`).join('')}</optgroup>`:''}).join('');
+  $('rvStrat').onchange=renderParams;
+  HINT=`Underlyings: any of the ${INFO.roots.length} most traded names in the OPRA bars (${INFO.coverage.first} to ${INFO.coverage.last}), e.g. ${INFO.roots.slice(0,14).join(', ')}.`;
+  renderParams();
   if(!INFO.cost_table){$('rvCm').value='flat';$('rvFlat').style.display='';}
   loadRuns();
 }
 function renderParams(){
   const s=INFO.strategies.find(x=>x.key===$('rvStrat').value);
-  $('rvDesc').textContent=s.description+(s.kind==='rv'?'  [relative value]':'  [signal]');
+  $('rvDesc').textContent=s.description;
+  const I=s.kind==='intraday';$('rvExec').style.display=I?'':'none';$('rvCosts').style.display=I?'none':'';$('rvHedge').parentElement.querySelectorAll('label')[1].style.display=$('rvHedge').style.display=I?'none':'';
+  $('rvStart').value=I?INFO.intraday.first:INFO.coverage.first+'-01';$('rvEnd').value=I?INFO.intraday.last:new Date(new Date(INFO.coverage.last+'-01T00:00Z').setUTCMonth(new Date(INFO.coverage.last+'-01T00:00Z').getUTCMonth()+1)-864e5).toISOString().slice(0,10);
+  $('rvFoot').style.display=I?'none':'';
+  $('rvRootsHint').textContent=I?`Underlyings with minute quotes: ${INFO.intraday.roots.join(', ')} (${INFO.intraday.first} to ${INFO.intraday.last}).`:HINT;
   $('rvParams').innerHTML=Object.entries(s.params).map(([k,p])=>{
     const v=Array.isArray(p.default)?p.default.join(','):p.default;
     const t=typeof p.default==='number'?'number':'text';
@@ -424,6 +435,7 @@ function params(){const o={};document.querySelectorAll('#rvParams input').forEac
 $('rvRun').onclick=async()=>{
   $('rvErr').textContent='';$('rvRun').disabled=true;
   const body={strategy:$('rvStrat').value,params:params(),start:$('rvStart').value,end:$('rvEnd').value,nav:Number($('rvNav').value),
+    exec:{latency:Number($('xLat').value),size_frac:Number($('xSize').value),slippage:Number($('xSlip').value),hedge_bp:Number($('xHbp').value)},
     hedge:$('rvHedge').value==='1',name:$('rvName').value||$('rvStrat').value,
     costs:{model:$('rvCm').value,scale:Number($('rvScale').value),body:Number($('rvBody').value),shoulder:Number($('rvSh').value),
       wing:Number($('rvWing').value),commission:Number($('rvComm').value),hedge_bp:Number($('rvHbp').value)}};
@@ -456,6 +468,7 @@ async function show(id){
   Plotly.react('rvEq',tr,{...LAY,yaxis:{...LAY.yaxis,tickformat:'.2f'}},CFG);
   Plotly.react('rvDd',[{x:R.days,y:R.drawdown,fill:'tozeroy',line:{color:'#c9522b',width:1},name:'drawdown'}],{...LAY,yaxis:{...LAY.yaxis,tickformat:'.0%'},showlegend:false},CFG);
   Plotly.react('rvTags',Object.entries(R.tags).map(([k,v],j)=>({x:R.days,y:v,name:k||'(untagged)',line:{width:1.4,color:PAL[j%PAL.length],dash:k.startsWith('hedge')?'dot':'solid'}})),{...LAY,yaxis:{...LAY.yaxis,tickprefix:'$'}},CFG);
+  $('rvVega').style.display=$('rvVegaH').style.display=Object.keys(R.vega).length?'':'none';
   Plotly.react('rvVega',Object.entries(R.vega).map(([k,v],j)=>({x:R.days,y:v,name:k,line:{width:1.2,color:PAL[j%PAL.length]}})),{...LAY,yaxis:{...LAY.yaxis,tickprefix:'$'}},CFG);
   const ys=Object.entries(R.annual);
   $('rvYears').innerHTML=`<table class="runs years"><tr>${ys.map(([y])=>`<th>${y}</th>`).join('')}</tr><tr>${ys.map(([,v])=>`<td style="color:${v<0?'var(--bad)':'var(--good)'}">${pct(v)}</td>`).join('')}</tr></table>`;
