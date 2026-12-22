@@ -21,6 +21,9 @@ Check against Cboe quotes, 2013 to August 2023 (15 delta condor, wings 0.5% away
 | Weekly (Friday to Friday), held | -1.0% / -1.3% | -0.48 / -0.66 | 0.95 |
 | 0DTE, held | -1.1% / -1.3% | -0.17 / -0.19 | 0.82 (half an hour apart at entry) |
 
+Correction of 2026-12-22: the four-parameter smile alone overpriced same-day afternoon options in 2025-26 by 5 to 15%. From June 2022 the curve now follows the
+traded strikes (`tools/build_hour_knots.py`); against real quotes the implied vol is within 1% at every hour, in 2022-23 and in 2025-26. The tables below predate this fix.
+
 Check against the 2026 minute quotes (15 delta condor, wings 0.5% away, 2025-12-09 to 2026-09-03, same trades on both sets)
 
 | | premium quotes / hourly | points per trade quotes / hourly | correlation |

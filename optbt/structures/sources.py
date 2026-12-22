@@ -148,7 +148,8 @@ class HalfSpread:
 class HourView:
     entry_lag = 0
 
-    def __init__(self, day, g, settle, spread, step, end):
+    def __init__(self, day, g, settle, spread, step, end, knots=None):
+        self.knots = knots or {}
         self.day, self.settle, self.spread, self.step, self.end = day, settle, spread, step, end
         self.m = np.arange(30, end + 1, 60)
         self.fit = {}
@@ -170,6 +171,9 @@ class HourView:
         if T <= 1e-9:
             return intr, np.full(len(K), np.nan), np.sign(p.F - K)
         iv = smile_iv(p, np.log(K / p.F) / np.sqrt(T))
+        q = self.knots.get((e, int(self.m[j])))
+        if q is not None:                                                # inside the traded strikes: the trades themselves, smoothed
+            iv = np.where((K >= q[0][0]) & (K <= q[0][-1]), np.interp(K, q[0], q[1]), iv)
         g = bs_greeks(float(p.F), K, T, iv, 0.0, 0.0, ty)
         return np.maximum(bs_price(float(p.F), K, T, iv, 0.0, 0.0, ty), intr), iv, g["delta"]
 
@@ -216,6 +220,13 @@ class HourSource:
         x = x[x.day.isin(self.close.index)]
         self.g = {d: v for d, v in x.groupby("day")}
         self._days = sorted(self.g)
+        f = self.base / f"knots_{root}.parquet"
+        self.kn = {}
+        if f.exists():
+            k = pd.read_parquet(f)
+            k = k[k.day.isin(self.g)]                                    # reserved days stay out here too
+            i = np.flatnonzero(np.r_[True, k.day.to_numpy()[1:] != k.day.to_numpy()[:-1]])
+            self.kn = {k.day.iloc[a]: k.iloc[a:b] for a, b in zip(i, np.r_[i[1:], len(k)])}
         f = self.base / f"half_spread_{root}.json"
         self.spread = HalfSpread(json.loads(f.read_text()) if f.exists() else None)
 
@@ -234,7 +245,12 @@ class HourSource:
         if g.empty:
             raise KeyError(f"{self.root} {day.date()}: no trades in the open expiries")
         end = int(g.end.iloc[0])
-        return HourView(day, g, float(self.close.loc[day]), self.spread, 5.0, end)
+        k = self.kn.get(day)
+        kn = {}
+        if k is not None:
+            k = k[k.expiry.isin(expiries)]
+            kn = {(e, int(m)): (v.strike.to_numpy(float), v.iv.to_numpy(float)) for (e, m), v in k.groupby(["expiry", "m"])}
+        return HourView(day, g, float(self.close.loc[day]), self.spread, 5.0, end, kn)
 
     def ranges(self):
         r = {}
