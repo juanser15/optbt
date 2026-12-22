@@ -15,6 +15,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 
@@ -46,16 +48,28 @@ class CostModel:
     commission: float = 0.65         # $ per contract
     hedge_bp: float = 1.0            # bp of traded underlying notional
     per_root: dict = field(default_factory=dict)  # root -> dict(body=, shoulder=, wing=)
+    per_tenor: dict = field(default_factory=dict)  # root -> [(max calendar dte, dict(body=, shoulder=, wing=)), ...]
 
     @classmethod
     def from_table(cls, path: str, scale: float = 1.0, **kw) -> "CostModel":
         t = pd.read_parquet(path)
         pr = {r.root: dict(body=r.body * scale, shoulder=r.shoulder * scale, wing=r.wing * scale)
               for r in t.itertuples() if np.isfinite([r.body, r.shoulder, r.wing]).all()}
-        return cls(per_root=pr, **kw)
+        # standing quotes by tenor (tools/build_minute_costs.py) where minute data exists; they are wider than the
+        # trade-conditional table above, which only sees moments when somebody traded
+        pt, tf = {}, Path(path).with_name("costs_tenor_2026.parquet")
+        if tf.exists():
+            for r, g in pd.read_parquet(tf).groupby("root"):
+                pt[r] = [(int(x.tenor), dict(body=x.body * scale, shoulder=x.shoulder * scale, wing=x.wing * scale))
+                         for x in g.sort_values("tenor").itertuples()]
+        return cls(per_root=pr, per_tenor=pt, **kw)
 
-    def half_spread(self, root: str, price: float, delta: float) -> float:
-        c = self.per_root.get(root, dict(body=self.body, shoulder=self.shoulder, wing=self.wing))
+    def half_spread(self, root: str, price: float, delta: float, dte: int | None = None) -> float:
+        tab = self.per_tenor.get(root)
+        if tab and dte is not None:   # tenors beyond the last bucket use it
+            c = next((c for m, c in tab if dte <= m), tab[-1][1])
+        else:
+            c = self.per_root.get(root, dict(body=self.body, shoulder=self.shoulder, wing=self.wing))
         a = abs(delta) if np.isfinite(delta) else 0.5
         f = c["body"] if a >= 0.35 else c["shoulder"] if a >= 0.15 else c["wing"]
         return max(f * price, self.min_half_spread)
@@ -247,7 +261,7 @@ def run(strategy, panels: dict[str, pd.DataFrame], start=None, end=None, nav0: f
                 if k not in px or k[0] in split:
                     continue  # no trade today: retried next session
                 p, dl = px[k]
-                c = abs(dq) * (MULT * costs.half_spread(k[0], p, dl) + costs.commission)
+                c = abs(dq) * (MULT * costs.half_spread(k[0], p, dl, (k[1] - day).days) + costs.commission)
                 cost += c
                 tg = target_tag.get(k, tag_of.get(k, ""))
                 pnl_tag[tg] = pnl_tag.get(tg, 0.0) - c

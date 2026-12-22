@@ -104,3 +104,11 @@ def test_no_lookahead_perturbing_the_future_keeps_the_past():
     b = run(VRPShortStraddle(root="AAA", rv_window=10, entry=-100.0), {"AAA": pert}, costs=CostModel())
     pd.testing.assert_frame_equal(a.daily.loc[:cut], b.daily.loc[:cut])
     assert not a.daily.loc[days[52]:].equals(b.daily.loc[days[52]:])
+
+
+def test_tenor_costs_take_precedence_and_extend_past_the_last_bucket():
+    c = CostModel(per_root={"X": dict(body=0.5, shoulder=0.5, wing=0.5)}, min_half_spread=0.0,
+                  per_tenor={"X": [(10, dict(body=0.01, shoulder=0.02, wing=0.03)), (45, dict(body=0.04, shoulder=0.05, wing=0.06))]})
+    assert c.half_spread("X", 10.0, 0.5, 7) == pytest.approx(0.1)
+    assert c.half_spread("X", 10.0, -0.2, 90) == pytest.approx(0.5)
+    assert c.half_spread("X", 10.0, 0.5) == pytest.approx(5.0)
