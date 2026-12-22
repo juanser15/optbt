@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 
 from optbt.web.app import Workspace, create_app
 from optbt.web.struct_api import StructWorkspace
-from tests.structures.test_engine import CONDOR, FLAT, Source
+from tests.structures.test_structure_engine import CONDOR, FLAT, Source
 
 
 @pytest.fixture
