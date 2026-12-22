@@ -1,0 +1,150 @@
+"""StructureSpec: everything a structure test needs, validated, from a plain dict (the form in the app sends exactly this).
+
+legs      list of {type C|P, qty (+buy, -sell), by, value, ref, dte}
+          by = delta    value = |delta| at entry
+               pct      value = % of the forward away from it (signed: -1 is 1% below)
+               points   value = index points from the forward (signed)
+               offset   value = points from the strike of leg number `ref` (1-based, earlier leg); always at least one listed strike beyond
+               offset_pct  same, in % of the forward
+          dte: optional target days for this leg only (calendars)
+dte       {target, min, max} calendar days; the listed expiry nearest to target inside [min, max]
+entry     {time "10:00", weekdays [0..4] (empty = every day), max_open}
+exit      {mode expiry|time, time "15:50", dte (close when this many days are left), take_profit, stop_loss, touch}
+          take_profit / stop_loss are multiples of the premium at entry (0.5 = half the credit earned; 1.0 = lost one credit). 0 = off
+fills     {spread_frac 0 = mid .. 1 = pay the full half-spread, commission $ per contract}
+size      {kind max_loss|notional|contracts, value}   max_loss/notional in % of the account
+skip      {events [FOMC, jobs, CPI, chair], scope entry|life, dates [..]}"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import pandas as pd
+
+from optbt.events import EVENTS
+
+
+class StructureError(ValueError):
+    def __init__(self, fld, msg):
+        super().__init__(msg)
+        self.field = fld
+
+
+BY = ("delta", "pct", "points", "offset", "offset_pct")
+
+
+def hhmm(x) -> int:
+    try:
+        h, m = str(x).split(":")
+        return int(h) * 60 + int(m) - 570
+    except ValueError as e:
+        raise StructureError("time", f"time must look like 10:00, got {x!r}") from e
+
+
+def _num(d, k, default, fld, lo=None, hi=None):
+    v = d.get(k, default)
+    if v in ("", None):
+        v = default
+    try:
+        v = float(v)
+    except (TypeError, ValueError) as e:
+        raise StructureError(fld, f"{fld} must be a number") from e
+    if (lo is not None and v < lo) or (hi is not None and v > hi) or v != v:
+        raise StructureError(fld, f"{fld} must be between {lo} and {hi}" if hi is not None else f"{fld} must be at least {lo}")
+    return v
+
+
+@dataclass(frozen=True)
+class Leg:
+    type: str
+    qty: float
+    by: str
+    value: float
+    ref: int | None = None
+    dte: int | None = None
+
+
+@dataclass(frozen=True)
+class StructureSpec:
+    root: str
+    legs: tuple
+    dte: int = 0
+    dte_min: int = 0
+    dte_max: int = 0
+    entry_m: int = 30
+    weekdays: tuple = ()
+    max_open: int = 1
+    exit_mode: str = "expiry"
+    exit_m: int = 380
+    exit_dte: int = 0
+    take_profit: float = 0.0
+    stop_loss: float = 0.0
+    touch: bool = False
+    spread_frac: float = 0.0
+    commission: float = 0.65
+    size_kind: str = "max_loss"
+    size: float = 1.0
+    skip_events: tuple = ()
+    skip_scope: str = "entry"
+    skip_dates: frozenset = field(default_factory=frozenset)
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "StructureSpec":
+        legs = []
+        for i, l in enumerate(d.get("legs") or []):
+            f = f"legs[{i}]"
+            ty, by = str(l.get("type", "")).upper()[:1], l.get("by", "delta")
+            if ty not in ("C", "P"):
+                raise StructureError(f, "leg type must be C or P")
+            if by not in BY:
+                raise StructureError(f, f"strike rule must be one of {BY}")
+            q, v = _num(l, "qty", 0, f), _num(l, "value", 0, f)
+            if q == 0:
+                raise StructureError(f, "leg quantity cannot be 0")
+            if by == "delta" and not 0 < v < 1:
+                raise StructureError(f, "delta must be between 0 and 1 (0.15 = 15 delta)")
+            ref = None
+            if by.startswith("offset"):
+                ref = int(_num(l, "ref", i, f)) - 1
+                if not 0 <= ref < i:
+                    raise StructureError(f, "an offset leg must point to an earlier leg")
+                if v == 0:
+                    raise StructureError(f, "offset cannot be 0")
+            ld = l.get("dte")
+            legs.append(Leg(ty, q, by, v, ref, None if ld in (None, "") else int(ld)))
+        if not legs:
+            raise StructureError("legs", "add at least one leg")
+        t, e, x, fi, s, k = (d.get(n) or {} for n in ("dte", "entry", "exit", "fills", "size", "skip"))
+        tgt = int(_num(t, "target", 0, "dte", 0))
+        lo, hi = int(_num(t, "min", tgt, "dte", 0)), int(_num(t, "max", tgt, "dte", 0))
+        if not lo <= tgt <= hi:
+            raise StructureError("dte", "days to expiry: min <= target <= max")
+        ev = tuple(k.get("events") or ())
+        if set(ev) - set(EVENTS):
+            raise StructureError("skip", f"unknown events {sorted(set(ev) - set(EVENTS))}")
+        kind, mode = s.get("kind", "max_loss"), x.get("mode", "expiry")
+        if kind not in ("max_loss", "notional", "contracts"):
+            raise StructureError("size", "size must be max_loss, notional or contracts")
+        if mode not in ("expiry", "time"):
+            raise StructureError("exit", "exit must be expiry or time")
+        if k.get("scope", "entry") not in ("entry", "life"):
+            raise StructureError("skip", "skip scope must be entry or life")
+        if kind == "max_loss" and len({l.dte for l in legs}) > 1:
+            raise StructureError("size", "max-loss sizing needs one expiry for all legs; use notional for calendars")
+        try:
+            dates = frozenset(pd.to_datetime(list(k.get("dates") or [])))
+        except ValueError as er:
+            raise StructureError("skip", f"bad date in the skip list: {er}") from er
+        sp = cls(str(d.get("root", "SPXW")).upper(), tuple(legs), tgt, lo, hi, hhmm(e.get("time", "10:00")),
+                 tuple(sorted({int(w) for w in e.get("weekdays") or ()})), int(_num(e, "max_open", 1, "max_open", 1)), mode,
+                 hhmm(x.get("time") or "15:50"), int(_num(x, "dte", 0, "exit", 0)), _num(x, "take_profit", 0, "take_profit", 0),
+                 _num(x, "stop_loss", 0, "stop_loss", 0), bool(x.get("touch")), _num(fi, "spread_frac", 0, "spread_frac", 0, 2),
+                 _num(fi, "commission", 0.65, "commission", 0), kind, _num(s, "value", 1, "size", 1e-9), ev, k.get("scope", "entry"), dates)
+        if not 1 <= sp.entry_m < 390:
+            raise StructureError("time", "entry must be between 09:31 and 15:59 New York")
+        if mode == "time" and not 1 < sp.exit_m <= 390:
+            raise StructureError("time", "exit must be between 09:32 and 16:00 New York")
+        if mode == "time" and sp.dte == 0 and sp.exit_m <= sp.entry_m:
+            raise StructureError("time", "a same-day exit must come after the entry")
+        if mode == "time" and sp.exit_dte > sp.dte_min:
+            raise StructureError("exit", "days left at exit cannot exceed the shortest expiry you allow")
+        return sp

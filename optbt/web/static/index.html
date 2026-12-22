@@ -65,6 +65,7 @@ table.years th,table.years td{text-align:center!important}
 <header><h1>optbt</h1><span class="sub">options backtester · local</span>
 <nav class="tabs"><button id="tSys" class="on">Systematic</button><button id="tRV">Signals &amp; RV</button></nav>
 <span class="sub" id="storesInfo"></span></header>
+<div id="subBar" style="max-width:1500px;margin:0 auto;padding:14px 20px 0;display:flex;gap:8px"><button id="gD" class="primary">Daily data</button><button id="gI">Intraday &amp; weekly</button></div>
 <main id="paneSys">
 <section>
 <div class="card" id="dataCard" style="margin-bottom:16px;display:none">
@@ -474,6 +475,148 @@ async function show(id){
   $('rvYears').innerHTML=`<table class="runs years"><tr>${ys.map(([y])=>`<th>${y}</th>`).join('')}</tr><tr>${ys.map(([,v])=>`<td style="color:${v<0?'var(--bad)':'var(--good)'}">${pct(v)}</td>`).join('')}</tr></table>`;
   $('rvTrades').innerHTML=R.trades.slice(-60).reverse().map(t=>`<tr><td>${t.day}</td><td>${t.kind}</td><td>${t.tag}</td><td>${t.root} ${t.expiry} ${t.type} ${t.strike}</td><td>${num(t.qty,0)}</td><td>${num(t.price)}</td><td>${num(t.cost)}</td></tr>`).join('');
 }
+})();
+</script>
+<main id="paneST" style="display:none">
+<section>
+<div class="card">
+  <h2>Structure</h2>
+  <div id="stOff" class="err" style="display:none">This screen needs intraday data: start with <code>--minute</code> and/or <code>--hourly</code>.</div>
+  <div class="row"><label>Start from</label><select id="sPreset" style="flex:1"></select></div>
+  <div class="row"><label>Data</label><select id="sSrc" style="flex:1"></select></div>
+  <div class="desc" id="sSrcNote"></div>
+  <div class="sec"><h3>Legs</h3>
+    <table class="legs" id="sLegs" style="table-layout:fixed"><colgroup><col style="width:14px"><col style="width:44px"><col style="width:48px"><col><col style="width:58px"><col style="width:40px"><col style="width:42px"><col style="width:28px"></colgroup><thead><tr class="muted" style="font-size:11px"><td>#</td><td>Qty</td><td>Type</td><td>Strike by</td><td>Value</td><td title="for offsets: which earlier leg the distance is measured from">From</td><td title="optional: own days to expiry, for calendars">DTE</td><td></td></tr></thead><tbody></tbody></table>
+    <button id="sAdd">+ leg</button>
+    <div class="desc">+ buys, − sells. Delta 0.15 = 15 delta. Points and % are signed: −20 is below spot. Offsets are measured from an earlier leg.</div></div>
+  <div class="sec"><h3>Entry</h3>
+    <div class="row"><label>Time (NY)</label><input id="sEntry" value="10:00" style="width:62px"><label title="calendar days">Days to expiry</label><input type="number" id="sDte" value="0" min="0" style="width:52px"><label>min</label><input type="number" id="sDteMin" value="0" min="0" style="width:52px"><label>max</label><input type="number" id="sDteMax" value="0" min="0" style="width:52px"></div>
+    <div class="row" id="sDays"><label>Days</label></div>
+    <div class="row"><label>Open trades at once, max</label><input type="number" id="sMax" value="1" min="1" style="width:52px"></div></div>
+  <div class="sec"><h3>Exit</h3>
+    <div class="row"><select id="sMode"><option value="expiry">hold to expiry</option><option value="time">close at a time</option></select><span id="sTimeBox"><input id="sExit" value="15:50" style="width:62px"><label>with</label><input type="number" id="sExitDte" value="0" min="0" style="width:52px"><label>days left</label></span></div>
+    <div class="row"><label title="0.5 = close when half the premium is earned; 0 = off">Take profit ×</label><input type="number" id="sTp" value="0" min="0" step="0.05"><label title="1 = close when the loss equals the premium; 0 = off">Stop loss ×</label><input type="number" id="sSl" value="0" min="0" step="0.25"></div>
+    <div class="row"><label><input type="checkbox" id="sTouch"> close when spot touches a short strike</label></div>
+    <div class="desc">Multiples of the premium at entry. Checked at mid, filled at the next quote.</div></div>
+  <div class="sec"><h3>Skip days</h3><div class="row" id="sEv"></div>
+    <div class="row"><select id="sScope"><option value="entry">event on the entry day</option><option value="life">event any day until expiry</option></select></div>
+    <input class="w" id="sDates" placeholder="Other dates to skip: 2026-03-09, 2026-04-21"></div>
+  <div class="sec"><h3>Fills and size</h3>
+    <div class="row"><label>Fill at</label><select id="sFill"><option value="0">mid</option><option value="0.5">halfway to bid/ask</option><option value="1">bid/ask (cross)</option></select><label>$/contract</label><input type="number" id="sComm" value="0.65" step="0.05" min="0"></div>
+    <div class="row"><label>Risk</label><input type="number" id="sSize" value="1" step="0.25" min="0"><select id="sKind"><option value="max_loss">% of account, max loss per trade</option><option value="notional">% of account, notional</option><option value="contracts">contracts</option></select></div>
+    <div class="row"><label>Account $</label><input type="number" id="sNav" value="1000000" style="width:110px"></div></div>
+  <div class="sec"><h3>Period</h3>
+    <div class="row"><select id="sPer"><option value="all">all the data</option><option value="dates">from / to</option><option value="calm">calmest stretch</option></select>
+      <span id="sPerD" style="display:none"><input type="date" id="sFrom"> <input type="date" id="sTo"></span>
+      <span id="sPerC" style="display:none"><input type="number" id="sCalm" value="30" min="5" style="width:58px"> <label>trading days</label></span></div></div>
+  <div class="row"><input id="sName" placeholder="Run name" style="flex:1"><button class="primary" id="sRun">Run</button></div>
+  <div class="muted" id="sState"></div><div class="err" id="sErr"></div>
+</div>
+</section>
+<section>
+  <div class="kpis" id="sKpis" style="grid-template-columns:repeat(8,minmax(0,1fr))"></div>
+  <div class="ev" id="sNote"></div>
+  <div class="card" style="margin-bottom:12px"><h2>Cumulative return and drawdown</h2><div id="sEq" class="chart"></div><div id="sDd" class="chart small"></div></div>
+  <div class="card" style="margin-bottom:12px;overflow-x:auto">
+    <div class="flex"><h2 style="margin:0">Worst trades</h2><span class="muted">take out the worst <input type="number" id="sDrop" value="5" min="0" style="width:58px"> and recompute</span></div>
+    <table class="runs"><thead><tr><th></th><th></th><th>Trades</th><th>CAGR</th><th>Sharpe</th><th>Vol</th><th>Max DD</th><th>Skew</th><th>Win</th></tr></thead><tbody id="sEx"></tbody></table>
+    <table class="runs" style="margin-top:10px"><thead><tr><th>Entry</th><th>Legs</th><th>Spot move</th><th>Premium</th><th>Points</th><th>Return</th><th>Exit</th><th>Events</th></tr></thead><tbody id="sWorst"></tbody></table></div>
+  <div class="card" style="margin-bottom:12px;overflow-x:auto"><h2 id="sEvH">Results by event</h2>
+    <table class="runs"><thead><tr><th></th><th></th><th>Trades</th><th>Full losses</th><th>Win</th><th>Avg spot move</th><th>Avg points</th><th>Sum points</th></tr></thead><tbody id="sEvT"></tbody></table></div>
+  <div class="card" style="margin-bottom:12px;overflow-x:auto"><h2>By year</h2>
+    <table class="runs"><thead><tr><th></th><th>Year</th><th>Return</th><th>Vol</th><th>Max DD</th><th>Trades</th><th>Win</th><th>Points</th></tr></thead><tbody id="sYr"></tbody></table></div>
+  <div class="card" style="margin-bottom:12px;overflow-x:auto"><div class="flex"><h2 style="margin:0">Runs</h2><span class="muted">click to open · tick to overlay</span></div>
+    <table class="runs"><thead><tr><th></th><th>Run</th><th>Trades</th><th>CAGR</th><th>Sharpe</th><th>Vol</th><th>Max DD</th><th>Skew</th><th>Win</th><th>Period</th></tr></thead><tbody id="sRuns"></tbody></table></div>
+  <div class="card"><div class="flex"><h2 style="margin:0">Trades <span class="pill">last 250</span></h2><a id="sCsv" href="#">Download all (CSV)</a></div>
+    <div style="max-height:420px;overflow:auto"><table class="runs"><thead><tr><th>Entry</th><th>Legs</th><th>Expiry</th><th>Exit</th><th>Why</th><th>Premium</th><th>Points</th><th>Return</th><th>Events</th></tr></thead><tbody id="sTr"></tbody></table></div></div>
+</section>
+</main>
+<script>
+(function(){
+const $=i=>document.getElementById(i),esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const pc=(x,d=1)=>x==null?'–':(100*x).toFixed(d)+'%',nu=(x,d=2)=>x==null?'–':Number(x).toFixed(d),hm=m=>{m+=570;return String(m/60|0).padStart(2,'0')+':'+String(m%60).padStart(2,'0')};
+const BL='#257de0',GR='#98a2b3',DK='#1f2328';
+const L=(q,t,by,v,ref,dte)=>({qty:q,type:t,by,value:v,ref,dte});
+const condor=(d,w,by='offset')=>[L(-1,'P','delta',d),L(1,'P',by,-w,1),L(-1,'C','delta',d),L(1,'C',by,w,3)];
+const P={
+ '0DTE iron condor, 10 points wide':{legs:condor(.15,10)},
+ '0DTE iron condor, 50 points wide':{legs:condor(.15,50)},
+ 'Weekly iron condor (Mon to Fri)':{legs:condor(.15,.5,'offset_pct'),dte:[4,3,5],days:[0]},
+ 'Weekly put spread':{legs:[L(-1,'P','delta',.2),L(1,'P','offset_pct',-.75,1)],dte:[4,3,5],days:[0]},
+ 'Weekly strangle':{legs:[L(-1,'P','delta',.15),L(-1,'C','delta',.15)],dte:[4,3,5],days:[0],kind:'notional',size:100},
+ 'Iron fly':{legs:[L(-1,'P','points',0),L(1,'P','offset_pct',-.5,1),L(-1,'C','points',0),L(1,'C','offset_pct',.5,3)]},
+ 'Butterfly (calls)':{legs:[L(1,'C','pct',-.5),L(-2,'C','points',0),L(1,'C','pct',.5)]},
+ 'Long straddle':{legs:[L(1,'P','points',0),L(1,'C','points',0)],kind:'max_loss'},
+ 'Calendar (sell week, buy two weeks)':{legs:[L(-1,'P','points',0,null,7),L(1,'P','points',0,null,14)],dte:[7,5,9],days:[4],kind:'notional',size:100},
+ 'Empty':{legs:[]}};
+let INFO=null,CUR=null,OV={},RUNS=[];
+const tb=$('sLegs').tBodies[0];
+function leg(l){const r=tb.insertRow();const by={delta:'delta',pct:'% spot',points:'pts spot',offset:'pts leg',offset_pct:'% leg'};
+ r.innerHTML=`<td class="n muted"></td><td><input type="number" class="q" value="${l.qty}"></td><td><select class="t"><option>P</option><option>C</option></select></td><td><select class="b">${Object.entries(by).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></td><td><input type="number" step="any" class="v" value="${l.value}"></td><td><input type="number" class="r" value="${l.ref??''}" min="1"></td><td><input type="number" class="d" value="${l.dte??''}" min="0"></td><td><button class="x" title="remove">×</button></td>`;
+ r.querySelector('.t').value=l.type;const b=r.querySelector('.b');b.value=l.by;const s=()=>{r.querySelector('.r').disabled=!b.value.startsWith('offset')};b.onchange=s;s();
+ r.querySelector('.x').onclick=()=>{r.remove();numb()};numb()}
+function numb(){[...tb.rows].forEach((r,i)=>r.querySelector('.n').textContent=i+1)}
+function put(p){tb.innerHTML='';p.legs.forEach(leg);const d=p.dte||[0,0,0];$('sDte').value=d[0];$('sDteMin').value=d[1];$('sDteMax').value=d[2];
+ document.querySelectorAll('.swd').forEach(c=>c.checked=(p.days||[0,1,2,3,4]).includes(+c.value));$('sKind').value=p.kind||'max_loss';$('sSize').value=p.size||1;
+ $('sScope').value=d[2]>0?'life':'entry';
+ if(INFO){const h=INFO.sources.find(s=>s.kind==='hour'),m=INFO.sources.find(s=>s.kind==='minute');const w=d[2]>0?(h||m):(m||h);if(w)$('sSrc').value=w.id;src()}}
+function src(){const s=INFO.sources.find(x=>x.id===$('sSrc').value);if(!s)return;
+ $('sSrcNote').textContent=`${s.days} days, ${s.first} to ${s.last}. `+(s.kind==='hour'?'Built from trades, not quotes: prices come from a smile fitted each hour, and spreads are the ones measured in 2026. Rules are checked once an hour.':'Real bid and ask every minute.');
+ $('sFrom').value=$('sFrom').value||s.first;$('sTo').value=$('sTo').value||s.last}
+function spec(){return {legs:[...tb.rows].map(r=>({qty:r.querySelector('.q').value,type:r.querySelector('.t').value,by:r.querySelector('.b').value,value:r.querySelector('.v').value,ref:r.querySelector('.b').value.startsWith('offset')?r.querySelector('.r').value:null,dte:r.querySelector('.d').value})),
+ dte:{target:$('sDte').value,min:$('sDteMin').value,max:$('sDteMax').value},entry:{time:$('sEntry').value,weekdays:(w=>w.length===5?[]:w)([...document.querySelectorAll('.swd:checked')].map(c=>+c.value)),max_open:$('sMax').value},
+ exit:{mode:$('sMode').value,time:$('sExit').value,dte:$('sExitDte').value,take_profit:$('sTp').value,stop_loss:$('sSl').value,touch:$('sTouch').checked},
+ fills:{spread_frac:$('sFill').value,commission:$('sComm').value},size:{kind:$('sKind').value,value:$('sSize').value},
+ skip:{events:[...document.querySelectorAll('.sev:checked')].map(c=>c.value),scope:$('sScope').value,dates:$('sDates').value.split(/[\s,;]+/).filter(Boolean)}}}
+function load(q){const s=q.spec||{};tb.innerHTML='';(s.legs||[]).forEach(l=>leg({...l}));$('sSrc').value=q.source;const e=s.entry||{},x=s.exit||{},f=s.fills||{},z=s.size||{},k=s.skip||{},d=s.dte||{};
+ $('sDte').value=d.target??0;$('sDteMin').value=d.min??d.target??0;$('sDteMax').value=d.max??d.target??0;$('sEntry').value=e.time||'10:00';$('sMax').value=e.max_open||1;
+ const w=(e.weekdays||[]).length?e.weekdays.map(Number):[0,1,2,3,4];document.querySelectorAll('.swd').forEach(c=>c.checked=w.includes(+c.value));
+ $('sMode').value=x.mode||'expiry';$('sExit').value=x.time||'15:50';$('sExitDte').value=x.dte||0;$('sTp').value=x.take_profit||0;$('sSl').value=x.stop_loss||0;$('sTouch').checked=!!x.touch;
+ $('sFill').value=String(+f.spread_frac||0);$('sComm').value=f.commission??.65;$('sKind').value=z.kind||'max_loss';$('sSize').value=z.value||1;document.querySelectorAll('.sev').forEach(c=>c.checked=(k.events||[]).includes(c.value));
+ $('sScope').value=k.scope||'entry';$('sDates').value=(k.dates||[]).join(', ');$('sNav').value=q.nav||1e6;$('sPer').value=q.calmest?'calm':(q.start||q.end)?'dates':'all';if(q.calmest)$('sCalm').value=q.calmest;if(q.start)$('sFrom').value=q.start;if(q.end)$('sTo').value=q.end;$('sName').value=q.name||'';vis();src()}
+function vis(){$('sTimeBox').style.display=$('sMode').value==='time'?'':'none';$('sPerD').style.display=$('sPer').value==='dates'?'':'none';$('sPerC').style.display=$('sPer').value==='calm'?'':'none'}
+async function run(){$('sErr').textContent='';const b={source:$('sSrc').value,nav:$('sNav').value,name:$('sName').value||$('sPreset').value,spec:spec()};
+ if($('sPer').value==='dates'){b.start=$('sFrom').value;b.end=$('sTo').value}if($('sPer').value==='calm')b.calmest=$('sCalm').value;
+ $('sRun').disabled=true;
+ try{const r=await fetch('/api/st/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});let j=await r.json();if(!r.ok)throw Error((j.field?j.field+': ':'')+j.error);
+  while(j.status==='running'){$('sState').textContent=j.stage;await new Promise(z=>setTimeout(z,500));j=await (await fetch('/api/st/jobs/'+j.id)).json()}
+  $('sState').textContent='';if(j.status==='error')throw Error((j.field?j.field+': ':'')+j.error);await runs();await open(j.run_id)}
+ catch(e){$('sErr').textContent=e.message;$('sState').textContent=''}finally{$('sRun').disabled=false}}
+async function get(id,n){return (await fetch(`/api/st/runs/${id}?drop=${n??$('sDrop').value}`)).json()}
+async function open(id,form){CUR=await get(id);if(form)load(CUR.request);show()}
+function show(){const r=CUR,s=r.summary,x=r.ex,K=[['CAGR',pc(s.cagr),`total ${pc(s.total)}`],['Sharpe',nu(s.sharpe),'no cash rate'],['Volatility',pc(s.vol),'a year'],['Max drawdown',pc(s.max_dd),`risked ${esc(r.request.spec.size.value)}${r.request.spec.size.kind==='contracts'?' lots':'%'} a trade`],['Skew',nu(s.skew),'daily returns'],['Trades',s.trades,`${s.full_losses} full losses`],['Win rate',pc(s.win,0),'after fees'],['Avg points',nu(s.avg_points),`premium ${nu(s.avg_premium)}`]];
+ $('sKpis').innerHTML=K.map(k=>`<div class="kpi"><div class="l">${k[0]}</div><div class="v">${k[1]}</div><div class="n">${k[2]}</div></div>`).join('');
+ $('sNote').innerHTML=`<b>${esc(r.id)}</b> · ${s.start} to ${s.end} · ${esc(s.source)}`+(s.notes||[]).map(n=>'<br>'+esc(n)).join('')+(s.days<120?'<br>Short period: CAGR and Sharpe are annualized from '+s.days+' days, read them with care.':'');
+ chart();
+ const row=(n,a)=>`<tr><td></td><td>${n}</td><td>${a.trades}</td><td>${pc(a.cagr)}</td><td>${nu(a.sharpe)}</td><td>${pc(a.vol)}</td><td>${pc(a.max_dd)}</td><td>${nu(a.skew)}</td><td>${pc(a.win,0)}</td></tr>`;
+ $('sEx').innerHTML=row('All trades',s)+(r.drop?row(`Without the worst ${r.drop}`,x):'');
+ $('sWorst').innerHTML=r.worst.map(t=>`<tr><td>${t.entry}</td><td>${esc(t.legs)}</td><td>${nu(t.move,0)}</td><td>${nu(t.premium)}</td><td>${nu(t.points)}</td><td>${pc(t.ret,2)}</td><td>${esc(t.why)}</td><td>${esc(r.events_scope==='life'?t.events_life:t.events)}</td></tr>`).join('');
+ $('sEvH').textContent=r.events_scope==='life'?'Results by event (any day until expiry)':'Results by event (entry day)';
+ $('sEvT').innerHTML=Object.entries(r.events).map(([k,a])=>a.trades?`<tr><td></td><td>${k}</td><td>${a.trades}</td><td>${a.full_losses}</td><td>${pc(a.win,0)}</td><td>${nu(a.avg_move,0)}</td><td>${nu(a.avg_points)}</td><td>${nu(a.sum_points,1)}</td></tr>`:'').join('');
+ $('sYr').innerHTML=r.years.map(y=>`<tr><td></td><td>${y.year}</td><td>${pc(y.ret)}</td><td>${pc(y.vol)}</td><td>${pc(y.max_dd)}</td><td>${y.trades}</td><td>${pc(y.win,0)}</td><td>${nu(y.points,1)}</td></tr>`).join('');
+ $('sTr').innerHTML=r.trades.map(t=>`<tr><td>${t.entry} ${hm(t.entry_m)}</td><td>${esc(t.legs)}</td><td>${t.expiry}</td><td>${t.exit} ${hm(t.exit_m)}</td><td>${esc(t.why)}</td><td>${nu(t.premium)}</td><td>${nu(t.points)}</td><td>${pc(t.ret,2)}</td><td>${esc(t.events)}</td></tr>`).join('');
+ $('sCsv').href=`/api/st/runs/${r.id}/trades.csv`;table()}
+function chart(){const r=CUR,lay=(h)=>({margin:{l:52,r:12,t:6,b:28},paper_bgcolor:'#fff',plot_bgcolor:'#fff',font:{size:11,color:DK},hovermode:'x unified',showlegend:h,legend:{orientation:'h',y:1.12},xaxis:{gridcolor:'#f0f2f4',type:'date'},yaxis:{gridcolor:'#f0f2f4',zerolinecolor:'#d0d5da',tickformat:'.1%'}}),cf={displayModeBar:false,responsive:true};
+ const t=[{x:r.dates,y:r.curve.eq,name:r.id,line:{color:BL,width:2},hovertemplate:'%{y:.2%}'}];
+ if(r.drop)t.push({x:r.dates,y:r.curve_ex.eq,name:`without the worst ${r.drop}`,line:{color:GR,width:1.5,dash:'dot'},hovertemplate:'%{y:.2%}'});
+ const O=Object.values(OV).filter(o=>o.id!==r.id);O.forEach((o,i)=>t.push({x:o.dates,y:o.curve.eq,name:o.id,line:{color:i%2?'#5b6472':DK,width:1.5,dash:['solid','dash','dashdot'][i%3]},hovertemplate:'%{y:.2%}'}));
+ Plotly.react('sEq',t,lay(true),cf);Plotly.react('sDd',[{x:r.dates,y:r.curve.dd,name:'drawdown',fill:'tozeroy',line:{color:BL,width:1},fillcolor:'rgba(37,125,224,.12)',hovertemplate:'%{y:.2%}'}],lay(false),cf)}
+async function runs(){RUNS=await (await fetch('/api/st/runs')).json();table()}
+function table(){$('sRuns').innerHTML=RUNS.map(r=>`<tr style="cursor:pointer" data-id="${r.id}"><td><input type="checkbox" ${OV[r.id]?'checked':''}></td><td>${CUR&&CUR.id===r.id?'<b>'+esc(r.id)+'</b>':esc(r.id)}</td><td>${r.trades}</td><td>${pc(r.cagr)}</td><td>${nu(r.sharpe)}</td><td>${pc(r.vol)}</td><td>${pc(r.max_dd)}</td><td>${nu(r.skew)}</td><td>${pc(r.win,0)}</td><td class="muted">${r.start} → ${r.end}</td></tr>`).join('');
+ [...$('sRuns').rows].forEach(tr=>{tr.onclick=()=>open(tr.dataset.id,true);const c=tr.querySelector('input');c.onclick=async e=>{e.stopPropagation();if(c.checked)OV[tr.dataset.id]=await get(tr.dataset.id,0);else delete OV[tr.dataset.id];if(CUR)chart()}})}
+async function init(){INFO=await (await fetch('/api/st/info')).json();if(!INFO.enabled||!INFO.sources.length){$('stOff').style.display='';$('sRun').disabled=true;return}
+ $('sSrc').innerHTML=INFO.sources.map(s=>`<option value="${s.id}">${esc(s.label)}</option>`).join('');$('sSrc').onchange=()=>{$('sFrom').value='';$('sTo').value='';src()};
+ $('sDays').innerHTML+=['Mon','Tue','Wed','Thu','Fri'].map((d,i)=>`<label><input type="checkbox" class="swd" value="${i}" checked> ${d}</label>`).join('');
+ $('sEv').innerHTML=Object.entries(INFO.events).map(([k,v])=>`<label title="${v.n} dates, ${esc(v.coverage)}"><input type="checkbox" class="sev" value="${k}"> ${({FOMC:'FOMC',jobs:'jobs report',CPI:'CPI',chair:'Fed chair'})[k]||k}</label>`).join('');
+ $('sPreset').innerHTML=Object.keys(P).map(k=>`<option>${k}</option>`).join('');$('sPreset').onchange=()=>{put(P[$('sPreset').value]);$('sName').value=''};put(P[$('sPreset').value]);
+ $('sMode').onchange=$('sPer').onchange=vis;vis();$('sAdd').onclick=()=>leg(L(1,'P','delta',.1));$('sRun').onclick=run;$('sDrop').onchange=()=>{if(CUR)open(CUR.id)};
+ await runs();if(RUNS.length)open(RUNS[0].id,true)}
+let sub='daily',on=false;
+function pane(p){sub=p;$('gD').classList.toggle('primary',p==='daily');$('gI').classList.toggle('primary',p!=='daily');$('paneSys').style.display=p==='daily'?'':'none';$('paneST').style.display=p==='daily'?'none':'';if(p!=='daily'&&!on){on=true;init()}window.dispatchEvent(new Event('resize'))}
+$('gD').onclick=()=>pane('daily');$('gI').onclick=()=>pane('intra');
+const a=$('tSys').onclick,b=$('tRV').onclick;
+$('tSys').onclick=()=>{a();$('subBar').style.display='';pane(sub)};$('tRV').onclick=()=>{b();$('subBar').style.display='none';$('paneST').style.display='none'};
+if(location.hash==='#intraday')pane('intra');
 })();
 </script>
 </body>

@@ -251,7 +251,7 @@ class Workspace:
         return out.name
 
 
-def create_app(ws: Workspace, data=None, rv=None):
+def create_app(ws: Workspace, data=None, rv=None, st=None):
     from fastapi import FastAPI, HTTPException
     from fastapi.responses import FileResponse, JSONResponse
     from fastapi.staticfiles import StaticFiles
@@ -316,6 +316,46 @@ def create_app(ws: Workspace, data=None, rv=None):
             except KeyError:
                 raise HTTPException(status_code=404, detail="unknown job") from None
 
+    @app.get("/api/st/info")
+    def st_info():
+        return {"enabled": False} if st is None else {"enabled": True, **st.info()}
+
+    if st is not None:
+        from fastapi.responses import JSONResponse, PlainTextResponse
+
+        from optbt.structures.spec import StructureError
+
+        @app.post("/api/st/run")
+        def st_run(req: dict):
+            try:
+                return st.start(req)
+            except StructureError as e:
+                return JSONResponse({"error": str(e), "field": e.field}, status_code=400)
+            except (ValueError, TypeError) as e:
+                return JSONResponse({"error": str(e), "field": None}, status_code=400)
+
+        def _known(f, *a):
+            try:
+                return f(*a)
+            except KeyError:
+                raise HTTPException(status_code=404, detail="not found") from None
+
+        @app.get("/api/st/jobs/{jid}")
+        def st_job(jid: str):
+            return _known(st.jobs.__getitem__, jid)
+
+        @app.get("/api/st/runs")
+        def st_runs():
+            return st.list_runs()
+
+        @app.get("/api/st/runs/{rid}")
+        def st_one(rid: str, drop: int = 5):
+            return _known(st.result, rid, drop)
+
+        @app.get("/api/st/runs/{rid}/trades.csv")
+        def st_csv(rid: str):
+            return PlainTextResponse(_known(st.csv, rid), headers={"Content-Disposition": f"attachment; filename={Path(rid).name}-trades.csv"})
+
     @app.get("/api/rv/info")
     def rv_info():
         if rv is None:
@@ -354,7 +394,7 @@ def create_app(ws: Workspace, data=None, rv=None):
 
 
 def serve(stores: dict[str, str], runs_dir: str, reports_dir: str, host: str = "127.0.0.1", port: int = 8765,
-          data_dir: str | None = None, multi: str | None = None, rv_runs: str = "runs/rv",
+          data_dir: str | None = None, multi: str | None = None, rv_runs: str = "runs/rv", hourly: str | None = None, st_runs: str = "runs/st",
           cost_table: str | None = None, minute: str | None = None, market: str | None = None):
     import uvicorn
 
@@ -365,4 +405,8 @@ def serve(stores: dict[str, str], runs_dir: str, reports_dir: str, host: str = "
     if multi:
         from optbt.web.rv_api import RVWorkspace
         rv = RVWorkspace(multi, rv_runs, cost_table or str(Path(multi) / "costs_2026.parquet"), minute, market)
-    uvicorn.run(create_app(ws, dl, rv), host=host, port=port, log_level="warning")
+    st = None
+    if minute or hourly:
+        from optbt.web.struct_api import StructWorkspace
+        st = StructWorkspace(st_runs, market or str(Path(minute or hourly).parent / "market"), minute, hourly)
+    uvicorn.run(create_app(ws, dl, rv, st), host=host, port=port, log_level="warning")
