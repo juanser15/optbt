@@ -1,0 +1,118 @@
+\documentclass[10pt]{article}
+\usepackage[a4paper,left=16mm,right=16mm,top=18mm,bottom=15mm,headsep=5mm,footskip=7mm]{geometry}
+\usepackage{fontspec,amsmath,graphicx,booktabs,xcolor,microtype,titlesec,enumitem,fancyhdr,tabularx,array}
+\usepackage{mathptmx}\setmainfont{TeX Gyre Termes}\newfontfamily\sans{TeX Gyre Heros}
+\definecolor{navy}{HTML}{12355B}\definecolor{org}{HTML}{B96A1E}\definecolor{mut}{HTML}{5D6773}\definecolor{bg}{HTML}{F1F4F8}
+\setlength{\parindent}{0pt}\setlength{\parskip}{3.6pt}\setlist{nosep,leftmargin=11pt,itemsep=1.5pt}\abovedisplayskip=3pt\belowdisplayskip=3pt\abovedisplayshortskip=2pt\belowdisplayshortskip=2pt
+\titleformat{\section}{\sans\bfseries\color{navy}\fontsize{11}{13}\selectfont}{\thesection.}{4pt}{}[\vspace{-7pt}{\color{navy}\rule{\linewidth}{.5pt}}]\titlespacing*{\section}{0pt}{5pt}{-3pt}
+\newcommand{\fcap}[1]{{\sans\fontsize{8.6}{10.5}\selectfont\bfseries\color{navy}#1\par}}\newcommand{\nt}[1]{{\sans\fontsize{7.6}{9.4}\selectfont\color{mut}#1\par}}
+\pagestyle{fancy}\fancyhf{}\renewcommand{\headrulewidth}{.4pt}\renewcommand{\headrule}{{\color{navy}\hrule height .4pt}}
+\fancyhead[L]{\sans\fontsize{8}{9}\selectfont\color{navy}\bfseries VOLATILITY RESEARCH}\fancyhead[R]{\sans\fontsize{8}{9}\selectfont\color{mut}22 December 2026 · Internal use}
+\fancyfoot[L]{\sans\fontsize{7.4}{9}\selectfont\color{mut}Backtest. Past performance does not guarantee future results.}\fancyfoot[R]{\sans\fontsize{7.6}{9}\selectfont\color{mut}\thepage/3}
+\renewcommand{\arraystretch}{1.05}
+\emergencystretch=3em\hyphenpenalty=10000\exhyphenpenalty=10000 \begin{document}
+{\sans\bfseries\color{navy}\fontsize{19}{22}\selectfont HMM and Combo Signals Condor\par}\vspace{1pt}
+{\sans\fontsize{10.5}{13}\selectfont\color{mut}A short-gamma SPX overlay on a regime-driven SPY and Treasury portfolio\par}\vspace{4pt}
+\colorbox{bg}{\parbox{\dimexpr\linewidth-2\fboxsep}{\vspace{2pt}
+\begin{itemize}
+\item \textbf{The overlay is the engine.} With 25\% in SPY and condors at 3\%, the portfolio returns 21.0\% a year at a 1.47 Sharpe. Passive SPY returns 19.3\% at 0.94.
+\item \textbf{The 50/5 version earns more, with a drawdown close to SPY's.} It returns 36.3\% a year at a 1.82 Sharpe, with a −17.5\% drawdown. It is the same trade in larger size, not a better signal.
+\item \textbf{Each signal has its own job.} The HMM picks the condor's tenor. MGEX says when not to sell the 2-day.
+\end{itemize}\vspace{2pt}}}
+
+\section{Results}
+\fcap{Figure 1. Growth of \$100, January 2023 to 4 December 2026}
+\includegraphics[width=\linewidth]{eq.pdf}
+\nt{HMM 25\% (50\%): 25\% (50\%) SPY in risk-on and the rest in IEF, 7–10 year Treasuries; 100\% IEF in risk-off. Dividends included. Options at mid plus \$0.65 per contract. Condors: entry 14:00, exit at expiry, 16:00 New York. VBINX drawdown is in the table.}
+\vspace{4pt}
+\fcap{Table 1. Performance}
+{\sans\fontsize{8.8}{11.5}\selectfont\begin{tabularx}{\linewidth}{X*{5}{r}*{4}{r}}\toprule
+ & CAGR & Sharpe & Vol & Max DD & Trades & 2023 & 2024 & 2025 & 2026\\\midrule
+\textbf{HMM 50\% + Combo 5\%} & \textbf{36.3\%} & \textbf{1.82} & \textbf{15.3\%} & \textbf{−17.5\%} & \textbf{785} & 50.1\% & 23.5\% & 54.9\% & 16.8\%\\
+\textbf{HMM 25\% + Combo 3\%} & \textbf{21.0\%} & \textbf{1.47} & \textbf{10.3\%} & \textbf{−12.2\%} & \textbf{785} & 28.1\% & 12.5\% & 34.2\% & 8.9\%\\
+Passive SPY & 19.3\% & 0.94 & 15.4\% & −18.8\% & – & 26.2\% & 24.9\% & 17.7\% & 7.6\%\\
+Passive VBINX (60/40) & 12.7\% & 0.82 & 9.8\% & −11.8\% & – & 17.4\% & 14.5\% & 13.5\% & 4.7\%\\\bottomrule\end{tabularx}}
+\nt{Sharpe over T-bills (BIL). 2026 runs to 4 December. Trades counts the condors.}
+\vspace{2pt}
+\textbf{Diversification.} The daily correlation between the condors and SPY was 0.10, close to zero. That gives the overlay strong diversification power next to the equity sleeve.
+
+\newpage
+\section{The trade: SPX short iron condor}
+A condor sells a strangle (an out-of-the-money put and call) and buys a wider one as protection. The desk ends up \textbf{short gamma, short vega and long theta}: it collects premium and wins if the index moves less than implied vol prices in. The long wings fix the maximum loss before entry.
+
+\begin{minipage}[t]{.485\linewidth}\vspace{0pt}
+\textbf{Structure.} SPXW, cash settled. We sell the 15-delta strikes and buy the 5-delta strikes at 14:00 New York, then hold to expiry. There is no stop and no take-profit.
+
+\textbf{Sizing.} Size comes from maximum loss, never from premium:
+\[ L_{\max}=100\,(W-C)+\text{fees}\qquad N=\frac{\rho\cdot \text{NAV}}{L_{\max}} \]
+$W$ is the wider wing, $C$ the credit and $\rho$ the risk per day: 3\% or 5\%. Each 2-day entry uses half, since two are usually open at once.
+\end{minipage}\hfill
+\begin{minipage}[t]{.485\linewidth}\vspace{0pt}\colorbox{bg}{\parbox{\dimexpr\linewidth-2\fboxsep}{\vspace{2pt}
+\textbf{\sans\color{navy}\fontsize{8.8}{11}\selectfont Example: 0DTE, 22 December 2026, 13:28}\par
+With SPX at 7,301, sell the 7285 put and the 7320 call, and buy the 7265 put and the 7335 call. Credit at mid: 1.70 points, or \$170.
+
+\textbf{Maximum loss:} $100\,(20-1.70)+2.60=\$1{,}833$.
+
+\textbf{On \$100,000 at 3\%:} 1.6 contracts, about \$1.2 million of notional. The trade risks \$3,000 to collect about \$280, so it wins often and loses in one go.\vspace{2pt}}}
+\end{minipage}
+
+\section{Signal 1: HMM volatility regime}
+\fcap{Figure 2. HMM input; orange shading = risk-off}
+\includegraphics[width=\linewidth]{hmm.pdf}
+
+\section{Signal 2: MGEX, our proprietary GEX}
+\fcap{Figure 3. MGEX percentile, 5-session average; dashed lines = low, mid and high GEX}
+\includegraphics[width=\linewidth]{gex.pdf}
+\nt{MGEX is our proprietary GEX. Methodology white paper in progress.}
+
+\section{Combo Signals Condor: the rule}
+{\sans\fontsize{8.8}{11.5}\selectfont\begin{tabularx}{\linewidth}{llXl}\toprule
+HMM & MGEX & Position & Desk logic\\\midrule
+Risk-off & any & Sell the \textbf{0DTE} condor & Collect the day's premium with no overnight gap exposure\\
+Risk-on & mid or high & Sell the \textbf{2-day} condor & Contained vol: more theta and more distance to the strikes\\
+Risk-on & low & \textbf{No trade} & Moves get larger and 2-day premium does not pay for them\\\bottomrule\end{tabularx}}
+\nt{Both signals are read at the close before entry.}
+
+\newpage
+\section{The heatmaps behind the rule}
+\fcap{Figure 4. Average gain per trade, \% of maximum loss, by signal state}
+\includegraphics[width=\linewidth]{h1.pdf}
+\vspace{3pt}\fcap{Figure 5. Same measure by entry time, exit time and tenor}
+\includegraphics[width=\linewidth]{h2.pdf}
+\nt{Blue gains, orange loses. New York time. A, B and E: 15 delta against 5 delta, entry 14:00, held to expiry. C and D: 15 delta with 0.5\% wings. A and B run to 4 Dec 2026; C, D and E to 3 Sep 2026.}
+\begin{itemize}
+\item \textbf{Tenor flips with the regime.} The 2-day gains in risk-on with mid or high GEX, and loses in risk-off across all three GEX states (B). The 0DTE does the opposite: 3.6\% against 1.0\% (E).
+\item \textbf{The premium is earned at the end.} Closing before 16:00 gives up almost all of the gain (C and D). The last stretch holds most of the decay, and most of the gamma.
+\item \textbf{There is noise.} Each cell in A and B holds 94 to 298 trades. The pattern matters more than any single number.
+\end{itemize}
+\vspace{3pt}
+\colorbox{bg}{\parbox{\dimexpr\linewidth-2\fboxsep}{\vspace{2pt}
+\textbf{\sans\color{navy}\fontsize{8.8}{11}\selectfont Research idea: why does the 0DTE condor earn more in risk-off?}\par
+Implied vol is higher in risk-off, so the condor collects more premium. Our hypothesis is that the regime shows up more in day-to-day vol than in the last two hours of the session. The first numbers point that way. From risk-on to risk-off, the 0DTE credit rises 36\% while the average move from 14:00 to the close rises 30\%. At two days it reverses: the credit rises 29\% and the average move 46\%. The gaps are small and this is not yet tested, so we treat it as a line of work, not a finding.\vspace{2pt}}}
+\vspace{2pt}
+
+\section{Validation}
+\begin{minipage}[t]{.50\linewidth}\vspace{0pt}
+\fcap{Table 2. Exit at 15:30 or 16:00, real bid/ask only}
+{\sans\fontsize{8.4}{11}\selectfont\begin{tabularx}{\linewidth}{Xrrr}\toprule
+Combo at 3\%, entry 14:30 & Trades & 15:30 & 16:00\\\midrule
+Jan–Aug 2023, sum & 143 & +7.1\% & +6.9\%\\
+\quad Sharpe & & 1.84 & 1.29\\
+Dec 2025–Dec 2026, sum & 164 & +2.4\% & +15.6\%\\
+\quad Sharpe & & 0.52 & 3.55\\\bottomrule\end{tabularx}}\par\vspace{2pt}
+\nt{Exit on expiry day, at mid.}
+\end{minipage}\hfill
+\begin{minipage}[t]{.46\linewidth}\vspace{0pt}
+\fcap{Table 3. Final test, 4 Sep to 4 Dec 2026}
+{\sans\fontsize{8.4}{11}\selectfont\begin{tabularx}{\linewidth}{Xrr}\toprule
+ & Return & Max DD\\\midrule
+HMM 50\% + Combo 5\% & +3.0\% & −5.4\%\\
+HMM 25\% + Combo 3\% & +1.9\% & −3.3\%\\
+Passive SPY & −5.6\% & −11.5\%\\
+Passive VBINX & −3.3\% & −6.5\%\\\bottomrule\end{tabularx}}\par\vspace{2pt}
+\nt{Condor rule fixed before opening this data. 48 trades.}
+\end{minipage}
+\vspace{5pt}
+
+\textbf{Exiting at 15:30} avoids the half hour with the most gamma. In 2023 it cost nothing and lowered vol; in 2026 it left almost everything on the table. Holding to 16:00 remains the base case.
+\end{document}
