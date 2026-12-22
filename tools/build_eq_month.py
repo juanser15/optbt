@@ -15,11 +15,12 @@ import hashlib
 import json
 import os
 import time
-from array import array
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+
+from optbt.data.dbn_lean import UNDEF, DailyBars
 
 
 def sha256(p: str) -> str:
@@ -30,40 +31,23 @@ def sha256(p: str) -> str:
     return h.hexdigest()
 
 
-def mapping(store, max_dte: int) -> pd.DataFrame:
-    """instrument_id valid over [start, end) -> contract fields, parsed from the OSI symbol bytes (no per-row Python
-    objects are kept: a 2025-26 month maps several million symbols)."""
-    ids, st, en, sy = array("I"), array("i"), array("i"), bytearray()
-    dates: dict = {}
-
-    def dn(d) -> int:
-        if d not in dates:
-            dates[d] = int(np.datetime64(d, "D").astype(int))
-        return dates[d]
-
-    for sym, ivs in store.metadata.mappings.items():
-        if len(sym) != 21 or sym[:6].strip()[-1:].isdigit():
-            continue
-        raw = sym.encode("ascii")
-        for iv in ivs:
-            ids.append(int(iv["symbol"])); st.append(dn(iv["start_date"])); en.append(dn(iv["end_date"]))
-            sy += raw
-    B = np.frombuffer(bytes(sy), np.uint8).reshape(-1, 21)
-    del sy
-    st, en = np.array(st, np.int32), np.array(en, np.int32)
-    dg = (B[:, 6:12] - 48).astype(np.int32)
-    ymd = (2000 + dg[:, 0] * 10 + dg[:, 1], dg[:, 2] * 10 + dg[:, 3], dg[:, 4] * 10 + dg[:, 5])
-    exp = ((ymd[0] - 1970).astype("datetime64[Y]").astype("datetime64[M]") + (ymd[1] - 1)).astype("datetime64[D]") + (ymd[2] - 1)
-    e = exp.astype(np.int64)
-    ok = (e > st) & (e - en < max_dte)
-    k = (B[ok, 13:21] - 48).astype(np.int64) @ (10 ** np.arange(7, -1, -1))
-    root = pd.Series(np.ascontiguousarray(B[ok, :6]).view("S6").ravel()).astype("category")
-    root = root.cat.rename_categories([c.decode().strip() for c in root.cat.categories])
-    D = lambda x: x.astype("datetime64[D]").astype("datetime64[ns]")
-    return pd.DataFrame({"instrument_id": np.array(ids, np.uint32)[ok], "start": D(st[ok].astype(np.int64)),
-                         "end": D(en[ok].astype(np.int64)), "expiry": exp[ok].astype("datetime64[ns]"),
+def mapping(store: DailyBars, max_dte: int) -> pd.DataFrame:
+    """instrument_id valid over [start, end) -> contract fields parsed from the OSI symbol bytes; standard roots only."""
+    B, ids, st, en = store.mappings()
+    dt = lambda y, m, d: (((y - 1970).astype("datetime64[Y]").astype("datetime64[M]") + (m - 1)).astype("datetime64[D]") + (d - 1))
+    day = lambda x: dt((x // 10000).astype(np.int64), (x // 100 % 100).astype(np.int64), (x % 100).astype(np.int64))
+    st, en = day(st), day(en)
+    dg = B[:, 6:12].astype(np.int64) - 48
+    exp = dt(2000 + dg[:, 0] * 10 + dg[:, 1], dg[:, 2] * 10 + dg[:, 3], dg[:, 4] * 10 + dg[:, 5])
+    root = pd.Series(np.ascontiguousarray(B[:, :6]).view("S6").ravel()).astype("category")
+    names = [c.decode().strip() for c in root.cat.categories]
+    std = np.array([not n[-1:].isdigit() for n in names])[root.cat.codes.to_numpy()]
+    ok = std & (exp > st) & ((exp - en).astype(np.int64) < max_dte)
+    k = (B[ok, 13:21].astype(np.int64) - 48) @ (10 ** np.arange(7, -1, -1))
+    ns = "datetime64[ns]"
+    return pd.DataFrame({"instrument_id": ids[ok], "start": st[ok].astype(ns), "end": en[ok].astype(ns), "expiry": exp[ok].astype(ns),
                          "type": pd.Categorical.from_codes((B[ok, 12] == 80).astype(np.int8), ["C", "P"]),
-                         "strike": k / 1000.0, "root": root.array})
+                         "strike": k / 1000.0, "root": root.cat.rename_categories(names)[ok].array})
 
 
 def main(argv=None):
@@ -76,13 +60,12 @@ def main(argv=None):
     ap.add_argument("--max-dte", type=int, default=70)
     ap.add_argument("--keep-raw", action="store_true")
     a = ap.parse_args(argv)
-    import databento as db
     t0 = time.time()
     if os.path.getsize(a.raw) != a.bytes:
         raise SystemExit(f"{a.raw}: size {os.path.getsize(a.raw)} != catalog {a.bytes}")
     if sha256(a.raw) != a.sha:
         raise SystemExit(f"{a.raw}: sha256 mismatch")
-    store = db.DBNStore.from_file(a.raw)
+    store = DailyBars(a.raw)
     mp = mapping(store, a.max_dte)
     # the file is sorted by session: aggregate each session as soon as the next one starts, so memory stays at ~1 day
     done, buf, n, last = [], [], 0, None
@@ -92,14 +75,13 @@ def main(argv=None):
         done.append(g.agg(ref=("close", "median"), lo=("close", "min"), hi=("close", "max"), volume=("volume", "sum"),
                           venues=("publisher_id", "nunique")).reset_index())
 
-    for df in store.to_df(count=1_000_000, map_symbols=False):
-        n += len(df)
-        day = df.index.tz_convert("UTC").tz_localize(None).normalize()
-        x = pd.DataFrame({"day": day.values, "instrument_id": df["instrument_id"].to_numpy(np.uint32),
-                          "publisher_id": df["publisher_id"].to_numpy(np.uint16),
-                          "close": df["close"].to_numpy(np.float64), "volume": df["volume"].to_numpy(np.int64)})
-        if x["close"].isna().any() or (x["close"] < 0).any():
-            raise SystemExit("ohlcv-1d close has NaN or negative values")
+    for r in store.records():
+        n += len(r)
+        if (r["close"] == UNDEF).any() or (r["close"] < 0).any():
+            raise SystemExit("ohlcv-1d close has undefined or negative values")
+        x = pd.DataFrame({"day": (r["ts_event"] // 86_400_000_000_000).astype("datetime64[D]").astype("datetime64[ns]"),
+                          "instrument_id": r["instrument_id"], "publisher_id": r["publisher_id"],
+                          "close": r["close"] / 1e9, "volume": r["volume"].astype(np.int64)})
         if not x["day"].is_monotonic_increasing or (last is not None and x["day"].iloc[0] < last):
             raise SystemExit("file is not sorted by session")
         last = x["day"].iloc[-1]
