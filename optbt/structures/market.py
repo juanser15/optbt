@@ -1,7 +1,7 @@
 """Market conditions known before the open of a session, for entry filters.
 
 Every value for session d comes from closes dated strictly before d. Built-in series: MARKET/indicators.csv (Date, SPX, VIX, VIX3M closes).
-Your own: MARKET/signals/<name>.csv with columns date,value -> variable "file:<name>"; a value counts from the session after its date and
+Your own: MARKET/signals/<name>.csv with columns date,value (or date,riskOff: 1 = risk-off) -> variable "file:<name>"; a value counts from the session after its date and
 expires after 35 calendar days. No value = no trade."""
 from __future__ import annotations
 
@@ -39,6 +39,8 @@ class MarketData:
                 raise StructureError("filters", f"no signal file {f.name} in the signals folder")
             s = pd.read_csv(f)
             s.columns = [c.strip().lower() for c in s.columns]
+            if "value" not in s and "riskoff" in s:                         # regime history as exported by Meridium
+                s["value"] = s.riskoff.astype(str).str.lower().eq("true").astype(float)
             if not {"date", "value"} <= set(s.columns):
                 raise StructureError("filters", f"{f.name} needs the columns date and value")
             s = pd.Series(pd.to_numeric(s.value).to_numpy(), pd.to_datetime(s.date)).sort_index()

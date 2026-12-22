@@ -60,6 +60,12 @@ def test_own_signal_file_works_from_the_next_session(mk):
     assert [d.day for d in r.trades.entry] == [26, 27]
 
 
+def test_regime_history_file_is_read_as_exported(mk):
+    pd.DataFrame(dict(date=["2026-01-23", "2026-01-26"], spx=1, riskOff=[False, True], probability=[.1, .9])).to_csv(mk / "signals" / "regime.csv", index=False)
+    m = MarketData(mk)
+    assert m.value("file:regime", D0) == 0 and m.value("file:regime", D0 + pd.Timedelta(1, "D")) == 1
+
+
 def test_filter_errors(mk):
     with pytest.raises(StructureError):
         StructureSpec.from_dict(dict(legs=CONDOR, filters=[dict(var="moon", op=">", value=1)]))

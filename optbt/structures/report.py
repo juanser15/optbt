@@ -2,12 +2,12 @@
 from __future__ import annotations
 
 import io
+import textwrap
 
 import numpy as np
 import pandas as pd
 
 BLUE, INK, MUTED, LINE = "#1f5fa8", "#1b2430", "#6b7684", "#d9dee4"
-OTHERS = [("#1b2430", "-"), ("#8a94a3", "-"), ("#1b2430", "--"), ("#8a94a3", "--")]
 W, H, X0, X1 = 8.27, 11.69, .075, .925
 T = dict(
     es=dict(run="Corrida", per="Período", data="Datos", eq="Retorno acumulado", dd="Caída desde el máximo", yr="Retorno por año", hist="Resultado de cada trade, % de la cuenta", why="Puntos promedio según cómo cerró",
@@ -91,7 +91,7 @@ def conclusion(R, lang):
         if r["drop"]: o.append(f"Without the {r['drop']} worst trades the return would be {p(x['cagr'])} a year" + ("; a few losses explain the result." if (x["cagr"] > 0) != (c > 0) else "."))
     if len(R) > 1:
         q = max(R, key=lambda z: z["summary"]["sharpe"] if z["summary"]["sharpe"] is not None else -99)
-        o.append((f"De las {len(R)} corridas comparadas, el mejor Sharpe es el de {q['id']} ({n(q['summary']['sharpe'])})." if es else f"Of the {len(R)} runs compared, {q['id']} has the best Sharpe ({n(q['summary']['sharpe'])})."))
+        o.append((f"De las {len(R)} corridas comparadas, el mejor Sharpe es el de {q['request'].get('name') or q['id']} ({n(q['summary']['sharpe'])})." if es else f"Of the {len(R)} runs compared, {q['request'].get('name') or q['id']} has the best Sharpe ({n(q['summary']['sharpe'])})."))
     if s["days"] < 252 or s["trades"] < 100:
         o.append(f"La muestra es corta ({s['days']} ruedas, {s['trades']} trades): sirve como indicio, no como prueba." if es else f"The sample is short ({s['days']} sessions, {s['trades']} trades): an indication, not proof.")
     return " ".join(o)
@@ -193,19 +193,33 @@ def build(R, lang="es") -> bytes:
         top, bot = y - .012, cy + .055 + cmp_h
         hh = top - bot
         head(g, y, t["eq"])
-        a = ax(g, X0 + .045, bot + hh * .33, X1 - X0 - .045, hh * .60, pc)
+        a = ax(g, X0 + .045, bot + hh * .33, X1 - X0 - .225, hh * .60, pc)
         a.axhline(0, color="#aab2bc", lw=.8)
-        for i, o in list(enumerate(R))[::-1]:
-            c, ls = (BLUE, "-") if i == 0 else OTHERS[(i - 1) % 4]
-            a.plot(pd.to_datetime(o["dates"]), o["curve"]["eq"], color=c, ls=ls, lw=1.7 if i == 0 else 1.1, label=o["id"], zorder=5 - i)
+        wk = len(D) > 500                                                # long histories: one point a week reads better than daily noise
+
+        def line(d, v):
+            z = pd.Series(v, pd.to_datetime(d))
+            return z.groupby(pd.Grouper(freq="W")).last().dropna() if wk else z
+        nm = [o["request"].get("name") or o["id"] for o in R]
+        nm = [o["id"] if nm.count(k) > 1 else k for k, o in zip(nm, R)]
+        L = [(k, line(o["dates"], o["curve"]["eq"])) for k, o in zip(nm, R)]
         if len(R) == 1 and r["drop"]:
-            a.plot(D, r["curve_ex"]["eq"], color="#8a94a3", lw=1, ls=":", label=t["ex"])
-        hs, ls_ = a.get_legend_handles_labels()
-        o_ = [ls_.index(k) for k in ([z["id"] for z in R] + ([t["ex"]] if t["ex"] in ls_ else []))]
-        a.legend([hs[i] for i in o_], [ls_[i] for i in o_], loc="lower left", bbox_to_anchor=(0, 1.0), ncol=3, frameon=False, fontsize=7.5, handlelength=1.8, borderaxespad=.2)
+            L.append((t["ex"], line(r["dates"], r["curve_ex"]["eq"])))
+        ends = []
+        for i, (k, z) in list(enumerate(L))[::-1]:
+            c = [BLUE, INK, "#a7afb9", "#9dbbdc", "#6b7684"][i] if len(R) > 1 or i == 0 else "#a7afb9"
+            a.plot(z.index, z, color=c, lw=2.1 if i == 0 else 1.3, zorder=9 - i, solid_joinstyle="round", solid_capstyle="round")
+            ends.append((z.iloc[-1], k, c, i))
+        lo, hi = a.get_ylim()
+        yy, room = -1e9, (hi - lo) * .058
+        for v, k, c, i in sorted(ends):
+            yy = max(v, yy + room)
+            k = textwrap.wrap(k, 24)
+            k = k[0] + ("…" if len(k) > 1 else "")
+            a.annotate(k, (1, yy), xytext=(1.012, yy), xycoords=("axes fraction", "data"), textcoords=("axes fraction", "data"), color="#6f93bb" if c == "#9dbbdc" else c, size=8, va="center", weight="bold" if i == 0 else "normal", annotation_clip=False)
         a.margins(x=.005)
         a.tick_params(labelbottom=False)
-        b = ax(g, X0 + .045, bot, X1 - X0 - .045, hh * .24, pc)
+        b = ax(g, X0 + .045, bot, X1 - X0 - .225, hh * .24, pc)
         b.fill_between(D, r["curve"]["dd"], 0, color=BLUE, alpha=.16, lw=0)
         b.plot(D, r["curve"]["dd"], color=BLUE, lw=.8)
         b.margins(x=.005)
@@ -220,7 +234,7 @@ def build(R, lang="es") -> bytes:
         if len(R) > 1:
             head(g, y, t["cmp"])
             y = table(g, y - .02, [t["run"], t["trades"], "CAGR", "Sharpe", t["vol"], t["mdd"], t["skew"], t["win"]],
-                      [[o["id"][:46]] + [f"{o['summary']['trades']}", P(o["summary"]["cagr"]), N(o["summary"]["sharpe"]), P(o["summary"]["vol"]), P(o["summary"]["max_dd"]), N(o["summary"]["skew"]), P(o["summary"]["win"], 0)] for o in R],
+                      [[k[:46]] + [f"{o['summary']['trades']}", P(o["summary"]["cagr"]), N(o["summary"]["sharpe"]), P(o["summary"]["vol"]), P(o["summary"]["max_dd"]), N(o["summary"]["skew"]), P(o["summary"]["win"], 0)] for k, o in zip(nm, R)],
                       [X0, .46, .54, .61, .70, .79, .865, X1], ["left"] + ["right"] * 7, bold=(0,))
         head(g, cy + .012, t["concl"])
         wrap(g, X0, cy - .008, conclusion(R, lang), X1 - X0, size=9)
