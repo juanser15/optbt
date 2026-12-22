@@ -33,6 +33,8 @@ class _Base:
             raise ValueError(f"{self.key}: unknown params {sorted(unknown)}")
         self.p = {k: type(v[0])(kw[k]) if k in kw and not isinstance(v[0], list) else kw.get(k, v[0])
                   for k, v in self.params.items()}
+        d = [v for k, v in self.p.items() if "dte" in k and isinstance(v, (int, float))]
+        self.max_td = int(max(d) * 5 / 7) + 25 if d else None  # longest tenor to load, trading days (None = all)
         self.state = 0          # +1 / -1 / 0: side of the current trade
         self.held_expiry = {}   # root -> expiry of the current straddle
 

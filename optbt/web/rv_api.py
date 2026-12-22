@@ -99,8 +99,8 @@ class RVWorkspace:
             with self._lock:
                 panels = {}
                 for r in strat.roots:
-                    j["stage"] = f"loading {r} (first load builds the panel, ~30-60 s per name)"
-                    panels[r] = self.store.panel(r)
+                    j["stage"] = f"loading {r} (first load builds the panel, about a minute per name)"
+                    panels[r] = self.store.panel(r, getattr(strat, 'max_td', None))
             c = req.get("costs") or {}
             scale = float(c.get("scale", 1.0))
             kw = dict(commission=float(c.get("commission", 0.65)), hedge_bp=float(c.get("hedge_bp", 1.0)))

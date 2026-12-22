@@ -77,7 +77,7 @@ def sync_itm_forward(b: pd.DataFrame, rate: float) -> pd.DataFrame:
 class MultiStore:
     """Per-root daily panels built from the monthly OPRA bars and forwards under `base` (base/month, base/prep)."""
 
-    def __init__(self, base: str, rate: float = 0.0, month_dir: str = "month2", prep_dir: str = "prep2", max_td: int = 260, max_logm: float = 0.5):
+    def __init__(self, base: str, rate: float = 0.0, month_dir: str = "month2", prep_dir: str = "prep2", max_td: int = 260, max_logm: float = 0.35):
         self.base = Path(base)
         self.rate, self.max_td, self.max_logm = float(rate), int(max_td), float(max_logm)
         self.bars = sorted(glob.glob(str(self.base / month_dir / "bars_*.parquet")))
@@ -86,7 +86,7 @@ class MultiStore:
             raise FileNotFoundError(f"no {month_dir}/bars_*.parquet or {prep_dir}/fwd_*.parquet under {self.base}")
         self.cache = self.base / "cache"
         self.cache.mkdir(exist_ok=True)
-        self._mem: dict[str, pd.DataFrame] = {}
+        self._mem: dict[tuple, pd.DataFrame] = {}
 
     # ---- discovery -------------------------------------------------------------------------------------------
     def coverage(self) -> dict:
@@ -108,35 +108,67 @@ class MultiStore:
 
     def _key(self, tag: str) -> str:
         h = hashlib.sha256((tag + "|" + "|".join(Path(f).name + str(Path(f).stat().st_size) for f in
-                                                  self.bars + self.fwds) + f"|sync1|{self.rate}|{self.max_td}|{self.max_logm}").encode())
+                                                  self.bars + self.fwds) + f"|sync2|{self.rate}|{self.max_td}|{self.max_logm}").encode())
         return h.hexdigest()[:16]
 
     # ---- panel -----------------------------------------------------------------------------------------------
-    def panel(self, root: str) -> pd.DataFrame:
-        if root in self._mem:
-            return self._mem[root]
+    def panel(self, root: str, max_td: int | None = None) -> pd.DataFrame:
+        """The root's daily panel, up to max_td trading days to expiry (None = everything built)."""
+        k = (root, max_td)
+        if k in self._mem:
+            return self._mem[k]
         p = self.cache / f"panel_{root}.parquet"
         meta = self.cache / f"panel_{root}.json"
         key = self._key(root)
-        if p.exists() and meta.exists() and json.loads(meta.read_text()).get("key") == key:
-            df = pd.read_parquet(p)
-        else:
-            df = self._build(root)
-            tmp = p.with_suffix(".tmp")
-            df.to_parquet(tmp, index=False)
-            tmp.rename(p)
-            meta.write_text(json.dumps(dict(key=key, root=root, rows=len(df), first=str(df.day.min())[:10],
-                                            last=str(df.day.max())[:10])))
-        self._mem[root] = df
+        if not (p.exists() and meta.exists() and json.loads(meta.read_text()).get("key") == key):
+            self._write(root, p, meta, key)
+        df = pd.read_parquet(p, filters=None if max_td is None else [("td", "<=", int(max_td))])
+        df["root"], df["type"] = df.root.astype("category"), df["type"].astype("category")
+        for q in [q for q in self._mem if q[0] == root]:   # one version per root in memory
+            del self._mem[q]
+        self._mem[k] = df
         return df
 
-    def _build(self, root: str) -> pd.DataFrame:
+    def _write(self, root: str, p: Path, meta: Path, key: str) -> None:
+        """Build one calendar year at a time, then flag spot jumps on the whole series."""
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+        years = sorted({Path(f).stem.split("_")[1][:4] for f in self.bars})
+        parts, spot = [], []
+        for y in years:
+            b = [f for f in self.bars if Path(f).stem.split("_")[1][:4] == y]
+            w = [f for f in self.fwds if Path(f).stem.split("_")[1][:4] == y]
+            d = self._build(root, b, w) if w else None
+            if d is not None and len(d):
+                spot.append(d.groupby("day").spot.first())
+                t = self.cache / f".{root}_{y}.parquet"
+                d.to_parquet(t, index=False)
+                parts.append(t)
+        if not parts:
+            raise KeyError(f"root {root!r} not in the OPRA bars")
+        sp = pd.concat(spot).sort_index()
+        jump = set(sp.index[np.log(sp).diff().abs() > SPLIT_JUMP])
+        tmp, wr, n = p.with_suffix(".tmp"), None, 0
+        for t in parts:
+            d = pd.read_parquet(t)
+            d["split"] = d.day.isin(jump)
+            tb = pa.Table.from_pandas(d, preserve_index=False)
+            wr = wr or pq.ParquetWriter(tmp, tb.schema)
+            wr.write_table(tb.cast(wr.schema))
+            n += len(d)
+        wr.close()
+        for t in parts:
+            t.unlink()
+        tmp.rename(p)
+        meta.write_text(json.dumps(dict(key=key, root=root, rows=n, first=str(sp.index[0])[:10], last=str(sp.index[-1])[:10])))
+
+    def _build(self, root: str, bars: list, fwds: list) -> pd.DataFrame | None:
         f = ds.field("root") == root
-        b = ds.dataset(self.bars, format="parquet").to_table(
+        b = ds.dataset(bars, format="parquet").to_table(
             filter=f, columns=["day", "root", "expiry", "type", "strike", "ref", "volume"]).to_pandas()
         if b.empty:
-            raise KeyError(f"root {root!r} not in the OPRA bars")
-        fw = ds.dataset(self.fwds, format="parquet").to_table(filter=f).to_pandas()
+            return None
+        fw = ds.dataset(fwds, format="parquet").to_table(filter=f).to_pandas()
         for d in (b, fw):
             d["day"] = pd.to_datetime(d["day"]).astype("datetime64[ns]")
             d["expiry"] = pd.to_datetime(d["expiry"]).astype("datetime64[ns]")
@@ -168,6 +200,7 @@ class MultiStore:
         for k in ("delta", "gamma", "vega"):
             b[k] = np.where(np.isfinite(iv), g[k], np.nan)
         b["ref"] = b.ref.astype(float)
-        jump = np.log(sp).diff().abs() > SPLIT_JUMP
-        b["split"] = b.day.map(jump).fillna(False).astype(bool)
+        for c in ("F", "spot", "T", "iv", "delta", "gamma", "vega"):
+            b[c] = b[c].astype("float32")
+        b["td"] = b.td.astype("int16")
         return b.sort_values(["day", "expiry", "type", "strike"]).reset_index(drop=True)
