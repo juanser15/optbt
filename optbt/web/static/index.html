@@ -492,12 +492,20 @@ async function show(id){
   <div class="sec"><h3>Entry</h3>
     <div class="row"><label>Time (NY)</label><input id="sEntry" value="10:00" style="width:62px"><label title="calendar days">Days to expiry</label><input type="number" id="sDte" value="0" min="0" style="width:52px"><label>min</label><input type="number" id="sDteMin" value="0" min="0" style="width:52px"><label>max</label><input type="number" id="sDteMax" value="0" min="0" style="width:52px"></div>
     <div class="row" id="sDays"><label>Days</label></div>
-    <div class="row"><label>Open trades at once, max</label><input type="number" id="sMax" value="1" min="1" style="width:52px"></div></div>
+    <div class="row"><label>Open trades at once, max</label><input type="number" id="sMax" value="1" min="1" style="width:52px"></div>
+    <div class="row"><label title="skip the trade when it pays less than this; 0 = off">Minimum credit</label><input type="number" id="sMc" value="0" min="0" step="0.25" style="width:58px"><label>points or</label><input type="number" id="sMcp" value="0" min="0" max="99" step="5" style="width:58px"><label>% of the width</label></div></div>
+  <div class="sec"><h3>Only trade when</h3><div id="sFl"></div><button id="sFlAdd">+ market filter</button>
+    <div class="desc">Uses the previous close, never the same day. All filters must hold. Your own signal: put a CSV with the columns date,value in <code>data/market/signals</code> and restart.</div></div>
   <div class="sec"><h3>Exit</h3>
     <div class="row"><select id="sMode"><option value="expiry">hold to expiry</option><option value="time">close at a time</option></select><span id="sTimeBox"><input id="sExit" value="15:50" style="width:62px"><label>with</label><input type="number" id="sExitDte" value="0" min="0" style="width:52px"><label>days left</label></span></div>
     <div class="row"><label title="0.5 = close when half the premium is earned; 0 = off">Take profit ×</label><input type="number" id="sTp" value="0" min="0" step="0.05"><label title="1 = close when the loss equals the premium; 0 = off">Stop loss ×</label><input type="number" id="sSl" value="0" min="0" step="0.25"></div>
     <div class="row"><label><input type="checkbox" id="sTouch"> close when spot touches a short strike</label></div>
-    <div class="desc">Multiples of the premium at entry. Checked at mid, filled at the next quote.</div></div>
+    <div class="desc">Multiples of the premium at entry, options only. Measured mid to mid, filled at the next quote.</div></div>
+  <div class="sec"><h3>Delta hedge</h3>
+    <div class="row"><select id="sHm"><option value="none">no hedge</option><option value="interval">every so many minutes</option><option value="daily">once a day</option><option value="band">when delta leaves a band</option></select>
+      <span id="sHi"><input type="number" id="sHe" value="60" min="1" style="width:58px"> <label>minutes</label></span><span id="sHd"><input id="sHt" value="15:30" style="width:62px"></span><span id="sHb"><label>±</label><input type="number" id="sHbv" value="0.05" min="0.001" step="0.01" style="width:66px"> <label>delta</label></span></div>
+    <div class="row" id="sHcBox"><label title="paid on every unit bought or sold">Cost</label><input type="number" id="sHc" value="0.15" min="0" step="0.05" style="width:62px"><label>index points per unit</label></div>
+    <div class="desc" id="sHn">Hedged with the S&amp;P future at entry and then by the rule. Risk sizing looks at the options only.</div></div>
   <div class="sec"><h3>Skip days</h3><div class="row" id="sEv"></div>
     <div class="row"><select id="sScope"><option value="entry">event on the entry day</option><option value="life">event any day until expiry</option></select></div>
     <input class="w" id="sDates" placeholder="Other dates to skip: 2026-03-09, 2026-04-21"></div>
@@ -511,11 +519,19 @@ async function show(id){
       <span id="sPerC" style="display:none"><input type="number" id="sCalm" value="30" min="5" style="width:58px"> <label>trading days</label></span></div></div>
   <div class="row"><input id="sName" placeholder="Run name" style="flex:1"><button class="primary" id="sRun">Run</button></div>
   <div class="muted" id="sState"></div><div class="err" id="sErr"></div>
+  <div class="sec"><h3>Sweep: try many versions at once</h3><div id="sAx"></div>
+    <div class="row"><button id="sAxAdd">+ setting</button><span class="muted" id="sAxN" style="flex:1"></span><button class="primary" id="sSweep">Run sweep</button></div>
+    <div class="desc">Uses everything above and changes only these settings.</div></div>
 </div>
 </section>
 <section>
   <div class="kpis" id="sKpis" style="grid-template-columns:repeat(8,minmax(0,1fr))"></div>
   <div class="ev" id="sNote"></div>
+  <div class="card" id="swCard" style="margin-bottom:12px;display:none">
+    <div class="flex"><h2 style="margin:0">Sweep <span class="pill" id="swN"></span></h2><span class="flex" style="gap:8px"><select id="swPick" style="max-width:260px"></select><select id="swM"></select><a id="swCsv" href="#">CSV</a></span></div>
+    <div class="muted" id="swNote" style="margin:6px 0"></div>
+    <div id="swMap" class="chart"></div>
+    <div style="max-height:340px;overflow:auto"><style>#swT th,#swT td{text-align:right!important;padding-left:8px;padding-right:8px}</style><table class="runs" id="swT"><thead></thead><tbody></tbody></table></div></div>
   <div class="card" style="margin-bottom:12px"><h2>Cumulative return and drawdown</h2><div id="sEq" class="chart"></div><div id="sDd" class="chart small"></div></div>
   <div class="card" style="margin-bottom:12px;overflow-x:auto">
     <div class="flex"><h2 style="margin:0">Worst trades</h2><span class="muted">take out the worst <input type="number" id="sDrop" value="5" min="0" style="width:58px"> and recompute</span></div>
@@ -565,27 +581,68 @@ function src(){const s=INFO.sources.find(x=>x.id===$('sSrc').value);if(!s)return
  $('sSrcNote').textContent=`${s.days} days, ${s.first} to ${s.last}. `+(s.kind==='hour'?'Built from trades, not quotes: prices come from a smile fitted each hour, and spreads are the ones quoted that year (2024 and 2025 use the 2026 ones). Rules are checked once an hour. Checked against real quotes for 2013-2023 and 2026: trades held to expiry match closely; same-day stops and take-profits are not reliable here, so use the 1-minute data for those.':s.kind==='quotes'?'Real bid and ask at 10:30, 11:30, 12:30, 13:30, 14:30, 15:30 and the close. Rules are checked at those times only, so do not trust same-day stops here.'+(s.id==='quotes:SPX'?' Monthly contracts stop trading the day before and settle on the official opening value (SET).':''):'Real bid and ask every minute.');
  $('sFrom').value=$('sFrom').value||s.first;$('sTo').value=$('sTo').value||s.last}
 function spec(){return {legs:[...tb.rows].map(r=>({qty:r.querySelector('.q').value,type:r.querySelector('.t').value,by:r.querySelector('.b').value,value:r.querySelector('.v').value,ref:r.querySelector('.b').value.startsWith('offset')?r.querySelector('.r').value:null,dte:r.querySelector('.d').value})),
- dte:{target:$('sDte').value,min:$('sDteMin').value,max:$('sDteMax').value},entry:{time:$('sEntry').value,weekdays:(w=>w.length===5?[]:w)([...document.querySelectorAll('.swd:checked')].map(c=>+c.value)),max_open:$('sMax').value},
+ dte:{target:$('sDte').value,min:$('sDteMin').value,max:$('sDteMax').value},entry:{time:$('sEntry').value,weekdays:(w=>w.length===5?[]:w)([...document.querySelectorAll('.swd:checked')].map(c=>+c.value)),max_open:$('sMax').value,min_credit:$('sMc').value,min_credit_pct:$('sMcp').value},
+ filters:[...$('sFl').children].map(r=>({var:r.querySelector('.fv').value,op:r.querySelector('.fo').value,value:r.querySelector('.fx').value,n:r.querySelector('.fn').value})),
+ hedge:{mode:$('sHm').value,every:$('sHe').value,time:$('sHt').value,band:$('sHbv').value,cost:$('sHc').value},
  exit:{mode:$('sMode').value,time:$('sExit').value,dte:$('sExitDte').value,take_profit:$('sTp').value,stop_loss:$('sSl').value,touch:$('sTouch').checked},
  fills:{spread_frac:$('sFill').value,commission:$('sComm').value},size:{kind:$('sKind').value,value:$('sSize').value},
  skip:{events:[...document.querySelectorAll('.sev:checked')].map(c=>c.value),scope:$('sScope').value,dates:$('sDates').value.split(/[\s,;]+/).filter(Boolean)}}}
 function load(q){const s=q.spec||{};tb.innerHTML='';(s.legs||[]).forEach(l=>leg({...l}));$('sSrc').value=q.source;const e=s.entry||{},x=s.exit||{},f=s.fills||{},z=s.size||{},k=s.skip||{},d=s.dte||{};
- $('sDte').value=d.target??0;$('sDteMin').value=d.min??d.target??0;$('sDteMax').value=d.max??d.target??0;$('sEntry').value=e.time||'10:00';$('sMax').value=e.max_open||1;
+ $('sDte').value=d.target??0;$('sDteMin').value=d.min??d.target??0;$('sDteMax').value=d.max??d.target??0;$('sEntry').value=e.time||'10:00';$('sMax').value=e.max_open||1;$('sMc').value=e.min_credit||0;$('sMcp').value=e.min_credit_pct||0;$('sFl').innerHTML='';(s.filters||[]).forEach(filt);
+ const h=s.hedge||{};$('sHm').value=h.mode||'none';$('sHe').value=h.every||60;$('sHt').value=h.time||'15:30';$('sHbv').value=h.band||.05;$('sHc').value=h.cost??.15;
  const w=(e.weekdays||[]).length?e.weekdays.map(Number):[0,1,2,3,4];document.querySelectorAll('.swd').forEach(c=>c.checked=w.includes(+c.value));
  $('sMode').value=x.mode||'expiry';$('sExit').value=x.time||'15:50';$('sExitDte').value=x.dte||0;$('sTp').value=x.take_profit||0;$('sSl').value=x.stop_loss||0;$('sTouch').checked=!!x.touch;
  $('sFill').value=String(+f.spread_frac||0);$('sComm').value=f.commission??.65;$('sKind').value=z.kind||'max_loss';$('sSize').value=z.value||1;document.querySelectorAll('.sev').forEach(c=>c.checked=(k.events||[]).includes(c.value));
  $('sScope').value=k.scope||'entry';$('sDates').value=(k.dates||[]).join(', ');$('sNav').value=q.nav||1e6;$('sPer').value=q.calmest?'calm':(q.start||q.end)?'dates':'all';if(q.calmest)$('sCalm').value=q.calmest;if(q.start)$('sFrom').value=q.start;if(q.end)$('sTo').value=q.end;$('sName').value=q.name||'';vis();src()}
-function vis(){$('sTimeBox').style.display=$('sMode').value==='time'?'':'none';$('sPerD').style.display=$('sPer').value==='dates'?'':'none';$('sPerC').style.display=$('sPer').value==='calm'?'':'none'}
-async function run(){$('sErr').textContent='';const b={source:$('sSrc').value,nav:$('sNav').value,name:$('sName').value||$('sPreset').value,spec:spec()};
- if($('sPer').value==='dates'){b.start=$('sFrom').value;b.end=$('sTo').value}if($('sPer').value==='calm')b.calmest=$('sCalm').value;
+function filt(f={}){const d=document.createElement('div');d.className='row';d.innerHTML=`<select class="fv" style="flex:1;min-width:0">${(INFO.filters||[]).map(x=>`<option value="${esc(x.id)}">${esc(x.label)}</option>`).join('')}</select><span class="fnb"><input class="fn" type="number" min="1" style="width:50px"> <label>d</label></span><select class="fo"><option>&lt;</option><option>&gt;</option></select><input class="fx" type="number" step="any" style="width:62px"><button class="x" title="remove">×</button>`;
+ const v=d.querySelector('.fv'),n=d.querySelector('.fn'),x=d.querySelector('.fx'),s=()=>{const i=INFO.filters.find(z=>z.id===v.value)||{};d.querySelector('.fnb').style.display=i.n?'':'none';if(i.n&&!n.value)n.value=i.n;x.title=i.unit||''};
+ if(f.var)v.value=f.var;d.querySelector('.fo').value=f.op||'<';x.value=f.value??20;n.value=f.n||'';v.onchange=()=>{n.value='';s()};s();d.querySelector('.x').onclick=()=>d.remove();$('sFl').appendChild(d)}
+function axis(a={}){if($('sAx').children.length>=3)return;const d=document.createElement('div');d.className='row';d.innerHTML=`<select class="ak" style="flex:1;min-width:0">${INFO.axes.map(x=>`<option value="${x.id}">${esc(x.label)}</option>`).join('')}</select><input class="av" style="width:130px"><button class="x" title="remove">×</button>`;
+ const k=d.querySelector('.ak'),v=d.querySelector('.av'),ex=()=>INFO.axes.find(z=>z.id===k.value).ex;if(a.key)k.value=a.key;v.value=a.values??ex();k.onchange=()=>{v.value=ex();cnt()};v.oninput=cnt;d.querySelector('.x').onclick=()=>{d.remove();cnt()};$('sAx').appendChild(d);cnt()}
+const axes=()=>[...$('sAx').children].map(r=>({key:r.querySelector('.ak').value,values:r.querySelector('.av').value}));
+function cnt(){const n=axes().reduce((p,a)=>p*new Set(a.values.split(/[,;\s]+/).filter(Boolean)).size,1);$('sAxN').textContent=$('sAx').children.length?`${n} combinations`:'';$('sAxN').style.color=n>INFO.sweep_limit?'var(--bad)':'';$('sAxAdd').disabled=$('sAx').children.length>=3}
+function vis(){const h=$('sHm').value;$('sHi').style.display=h==='interval'?'':'none';$('sHd').style.display=h==='daily'?'':'none';$('sHb').style.display=h==='band'?'':'none';$('sHcBox').style.display=$('sHn').style.display=h==='none'?'none':'';$('sTimeBox').style.display=$('sMode').value==='time'?'':'none';$('sPerD').style.display=$('sPer').value==='dates'?'':'none';$('sPerC').style.display=$('sPer').value==='calm'?'':'none'}
+function body(){const b={source:$('sSrc').value,nav:$('sNav').value,name:$('sName').value||$('sPreset').value,spec:spec()};
+ if($('sPer').value==='dates'){b.start=$('sFrom').value;b.end=$('sTo').value}if($('sPer').value==='calm')b.calmest=$('sCalm').value;return b}
+async function run(){$('sErr').textContent='';const b=body();
  $('sRun').disabled=true;
  try{const r=await fetch('/api/st/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});let j=await r.json();if(!r.ok)throw Error((j.field?j.field+': ':'')+j.error);
   while(j.status==='running'){$('sState').textContent=j.stage;await new Promise(z=>setTimeout(z,500));j=await (await fetch('/api/st/jobs/'+j.id)).json()}
   $('sState').textContent='';if(j.status==='error')throw Error((j.field?j.field+': ':'')+j.error);await runs();await open(j.run_id)}
  catch(e){$('sErr').textContent=e.message;$('sState').textContent=''}finally{$('sRun').disabled=false}}
+let SW=null;
+const SM={sharpe:['Sharpe',x=>nu(x)],cagr:['CAGR',x=>pc(x)],max_dd:['Max drawdown',x=>pc(x)],vol:['Volatility',x=>pc(x)],avg_points:['Avg points',x=>nu(x)],win:['Win rate',x=>pc(x,0)],trades:['Trades',x=>x??'–'],skew:['Skew',x=>nu(x)],sharpe_1st:['Sharpe H1',x=>nu(x)],sharpe_2nd:['Sharpe H2',x=>nu(x)]};
+let SO=['sharpe',-1];
+async function sweep(){$('sErr').textContent='';const b=Object.assign(body(),{axes:axes()});$('sSweep').disabled=$('sRun').disabled=true;
+ try{const r=await fetch('/api/st/sweep',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});let j=await r.json();if(!r.ok)throw Error((j.field?j.field+': ':'')+j.error);
+  while(j.status==='running'){$('sState').textContent=j.stage;await new Promise(z=>setTimeout(z,500));j=await (await fetch('/api/st/jobs/'+j.id)).json()}
+  $('sState').textContent='';if(j.status==='error')throw Error((j.field?j.field+': ':'')+j.error);await sweeps(j.sweep_id);$('swCard').scrollIntoView({behavior:'smooth',block:'start'})}
+ catch(e){$('sErr').textContent=e.message;$('sState').textContent=''}finally{$('sSweep').disabled=$('sRun').disabled=false}}
+async function sweeps(id){const l=await (await fetch('/api/st/sweeps')).json();$('swCard').style.display=l.length?'':'none';if(!l.length)return;
+ $('swPick').innerHTML=l.map(s=>`<option value="${s.id}">${esc(s.id)} (${s.n})</option>`).join('');$('swPick').value=id||l[0].id;SW=await (await fetch('/api/st/sweeps/'+$('swPick').value)).json();drawSweep()}
+const axn=k=>(INFO.axes.find(a=>a.id===k)||{label:k}).label;
+function drawSweep(){const S=SW,A=S.request.axes.map(a=>a.key),m=$('swM').value,[ml,mf]=SM[m],R=S.rows,good=R.filter(r=>!r.error);$('swN').textContent=`${R.length} combinations`;$('swCsv').href=`/api/st/sweeps/${S.id}/table.csv`;
+ $('swNote').innerHTML=`${S.start} to ${S.end}, ${S.days} days. `+(R.length>1?`The best of ${R.length} tries is partly luck: trust areas where neighbours agree and both halves of the period (H1, H2) hold.`:'')+S.notes.map(n=>'<br>'+esc(n)).join('');
+ const u=k=>[...new Set(R.map(r=>r.values[k]))],tip=r=>r?A.map(k=>`${axn(k)}: ${r.values[k]}`).join('<br>')+'<br>'+(r.error?esc(r.error):`Sharpe ${nu(r.sharpe)} · CAGR ${pc(r.cagr)} · vol ${pc(r.vol)}<br>max DD ${pc(r.max_dd)} · ${r.trades} trades · ${nu(r.avg_points)} points`):'';
+ const cf={displayModeBar:false,responsive:true},ly={margin:{l:70,r:16,t:26,b:46},paper_bgcolor:'#fff',plot_bgcolor:'#fff',font:{size:11,color:DK},showlegend:false};let tr,l2=ly;
+ if(A.length===1){const x=u(A[0]);tr=[{type:'bar',x:x.map(String),y:x.map(v=>(R.find(r=>r.values[A[0]]===v)||{})[m]),marker:{color:BL},width:.5,text:R.map(tip),textposition:'none',hovertemplate:'%{text}<extra></extra>'}];l2={...ly,xaxis:{type:'category',title:axn(A[0])},yaxis:{gridcolor:'#f0f2f4',zerolinecolor:'#98a2b3',title:ml,tickformat:['cagr','max_dd','vol','win'].includes(m)?'.1%':''}}}
+ else{const x=u(A[0]),y=u(A[1]),z3=A.length===3?u(A[2]):[null],vals=good.map(r=>r[m]).filter(v=>v!=null),mx=Math.max(...vals.map(Math.abs),1e-9),div=['sharpe','cagr','avg_points','skew','sharpe_1st','sharpe_2nd'].includes(m);
+  tr=[];l2={...ly,annotations:[],margin:{...ly.margin,t:z3.length>1?40:16}};z3.forEach((w,i)=>{const at=(a,b)=>R.find(r=>r.values[A[0]]===a&&r.values[A[1]]===b&&(w===null||r.values[A[2]]===w)),sfx=i?i+1:'',ww=1/z3.length;
+   tr.push({type:'heatmap',x:x.map(String),y:y.map(String),z:y.map(b=>x.map(a=>(at(a,b)||{})[m]??null)),text:y.map(b=>x.map(a=>tip(at(a,b)))),hovertemplate:'%{text}<extra></extra>',texttemplate:'',xgap:2,ygap:2,showscale:false,xaxis:'x'+sfx,yaxis:'y'+sfx,
+    colorscale:div?[[0,'#8a94a3'],[.5,'#f4f6f8'],[1,'#257de0']]:[[0,'#f4f6f8'],[1,'#257de0']],zmin:div?-mx:Math.min(...vals),zmax:div?mx:Math.max(...vals)});
+   if(x.length*z3.length<=14&&y.length<=12)y.forEach((b,bi)=>x.forEach((a,ai)=>{const r=at(a,b);if(!r)return;const v=r[m],t=v==null?0:(div?Math.abs(v)/mx:(v-Math.min(...vals))/((Math.max(...vals)-Math.min(...vals))||1));l2.annotations.push({x:ai,y:bi,xref:'x'+sfx,yref:'y'+sfx,text:r.error?'–':mf(v),showarrow:false,font:{size:11,color:t>.62?'#fff':DK}})}));
+   l2['xaxis'+sfx]={type:'category',title:axn(A[0]),domain:[i*ww+(i?.03:0),(i+1)*ww],anchor:'y'+sfx};l2['yaxis'+sfx]={type:'category',title:i?'':axn(A[1]),anchor:'x'+sfx,showticklabels:!i};
+   if(w!==null)l2.annotations.push({x:(i+.5)*ww,y:1.09,xref:'paper',yref:'paper',showarrow:false,text:`${axn(A[2])}: ${w}`})})}
+ Plotly.react('swMap',tr,l2,cf);
+ const C=['trades','cagr','sharpe','vol','max_dd','skew','win','avg_points','sharpe_1st','sharpe_2nd'],val=(r,k)=>k in r.values?r.values[k]:r[k];
+ $('swT').tHead.innerHTML='<tr>'+A.concat(C).map(k=>`<th data-k="${k}" style="cursor:pointer">${esc(SM[k]?SM[k][0]:axn(k))}${SO[0]===k?(SO[1]<0?' ↓':' ↑'):''}</th>`).join('')+'</tr>';
+ $('swT').tHead.querySelectorAll('th').forEach(h=>h.onclick=()=>{SO=[h.dataset.k,SO[0]===h.dataset.k?-SO[1]:-1];drawSweep()});
+ const Q=[...R].sort((a,b)=>{const p=val(a,SO[0]),q=val(b,SO[0]);return p==null?1:q==null?-1:(p>q?1:p<q?-1:0)*SO[1]});
+ $('swT').tBodies[0].innerHTML=Q.map(r=>`<tr style="cursor:pointer" title="load these settings in the form" data-i="${R.indexOf(r)}">`+A.map(k=>`<td>${r.values[k]}</td>`).join('')+(r.error?`<td colspan="${C.length}" class="muted">${esc(r.error)}</td>`:C.map(k=>`<td>${SM[k][1](r[k])}</td>`).join(''))+'</tr>').join('');
+ [...$('swT').tBodies[0].rows].forEach(t=>t.onclick=()=>{const r=R[+t.dataset.i];load({...S.request,spec:r.spec,name:''});$('sState').textContent='Settings loaded. Press Run to see the full result.';$('sRun').scrollIntoView({behavior:'smooth',block:'center'})})}
 async function get(id,n){return (await fetch(`/api/st/runs/${id}?drop=${n??$('sDrop').value}`)).json()}
 async function open(id,form){CUR=await get(id);if(form)load(CUR.request);show()}
-function show(){const r=CUR,s=r.summary,x=r.ex,K=[['CAGR',pc(s.cagr),`total ${pc(s.total)}`],['Sharpe',nu(s.sharpe),'no cash rate'],['Volatility',pc(s.vol),'a year'],['Max drawdown',pc(s.max_dd),`risked ${esc(r.request.spec.size.value)}${r.request.spec.size.kind==='contracts'?' lots':'%'} a trade`],['Skew',nu(s.skew),'daily returns'],['Trades',s.trades,`${s.full_losses} full losses`],['Win rate',pc(s.win,0),'after fees'],['Avg points',nu(s.avg_points),`premium ${nu(s.avg_premium)}`]];
+function show(){const r=CUR,s=r.summary,x=r.ex,K=[['CAGR',pc(s.cagr),`total ${pc(s.total)}`],['Sharpe',nu(s.sharpe),'no cash rate'],['Volatility',pc(s.vol),'a year'],['Max drawdown',pc(s.max_dd),`risked ${esc(r.request.spec.size.value)}${r.request.spec.size.kind==='contracts'?' lots':'%'} a trade`],['Skew',nu(s.skew),'daily returns'],['Trades',s.trades,`${s.full_losses} full losses`],['Win rate',pc(s.win,0),'after fees'],['Avg points',nu(s.avg_points),`premium ${nu(s.avg_premium)}`+(s.avg_hedge?`, hedge ${nu(s.avg_hedge)}`:'')]];
  $('sKpis').innerHTML=K.map(k=>`<div class="kpi"><div class="l">${k[0]}</div><div class="v">${k[1]}</div><div class="n">${k[2]}</div></div>`).join('');
  $('sNote').innerHTML=`<b>${esc(r.id)}</b> · ${s.start} to ${s.end} · ${esc(s.source)}`+(s.notes||[]).map(n=>'<br>'+esc(n)).join('')+(s.days<120?'<br>Short period: CAGR and Sharpe are annualized from '+s.days+' days, read them with care.':'');
  chart();
@@ -610,8 +667,9 @@ async function init(){INFO=await (await fetch('/api/st/info')).json();if(!INFO.e
  $('sDays').innerHTML+=['Mon','Tue','Wed','Thu','Fri'].map((d,i)=>`<label><input type="checkbox" class="swd" value="${i}" checked> ${d}</label>`).join('');
  $('sEv').innerHTML=Object.entries(INFO.events).map(([k,v])=>`<label title="${v.n} dates, ${esc(v.coverage)}"><input type="checkbox" class="sev" value="${k}"> ${({FOMC:'FOMC',jobs:'jobs report',CPI:'CPI',chair:'Fed chair'})[k]||k}</label>`).join('');
  $('sPreset').innerHTML=Object.keys(P).map(k=>`<option>${k}</option>`).join('');$('sPreset').onchange=()=>{put(P[$('sPreset').value]);$('sName').value=''};put(P[$('sPreset').value]);
- $('sMode').onchange=$('sPer').onchange=vis;vis();$('sAdd').onclick=()=>leg(L(1,'P','delta',.1));$('sRun').onclick=run;$('sDrop').onchange=()=>{if(CUR)open(CUR.id)};
- await runs();if(RUNS.length)open(RUNS[0].id,true)}
+ $('sFlAdd').onclick=()=>filt();$('sFlAdd').disabled=!(INFO.filters||[]).length;$('sAxAdd').onclick=()=>axis();axis({key:'short_delta'});axis({key:'stop_loss'});$('sSweep').onclick=sweep;$('swM').innerHTML=Object.entries(SM).map(([k,v])=>`<option value="${k}">${v[0]}</option>`).join('');$('swM').onchange=drawSweep;$('swPick').onchange=()=>sweeps($('swPick').value);
+ $('sHm').onchange=$('sMode').onchange=$('sPer').onchange=vis;vis();$('sAdd').onclick=()=>leg(L(1,'P','delta',.1));$('sRun').onclick=run;$('sDrop').onchange=()=>{if(CUR)open(CUR.id)};
+ await sweeps();await runs();if(RUNS.length)open(RUNS[0].id,true)}
 let sub='daily',on=false;
 function pane(p){sub=p;$('gD').classList.toggle('primary',p==='daily');$('gI').classList.toggle('primary',p!=='daily');$('paneSys').style.display=p==='daily'?'':'none';$('paneST').style.display=p==='daily'?'none':'';if(p!=='daily'&&!on){on=true;init()}window.dispatchEvent(new Event('resize'))}
 $('gD').onclick=()=>pane('daily');$('gI').onclick=()=>pane('intra');

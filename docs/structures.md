@@ -15,7 +15,7 @@ Check against Cboe quotes, 2013 to August 2023 (15 delta condor, wings 0.5% away
 
 | | CAGR quotes / fit | points per trade, same days | correlation |
 |---|---|---|---|
-| Weekly (Friday to Friday), held | -1.2% / -1.3% | -0.53 / -0.70 | 0.95 |
+| Weekly (Friday to Friday), held | -1.0% / -1.3% | -0.48 / -0.66 | 0.95 |
 | 0DTE, held | -1.1% / -1.3% | -0.17 / -0.19 | 0.82 (half an hour apart at entry) |
 
 Check against the 2026 minute quotes (15 delta condor, wings 0.5% away, 2025-12-09 to 2026-09-03, same trades on both sets)
@@ -26,8 +26,20 @@ Check against the 2026 minute quotes (15 delta condor, wings 0.5% away, 2025-12-
 | 0DTE, held to expiry | 4.59 / 4.73 | 0.65 / 0.97 | 0.991 |
 | 0DTE, take profit 0.5x and stop 1x | 4.59 / 4.73 | -0.44 / -0.12 | 0.515: do not use hourly data for this |
 
-Full-spread fills with a stop: the stop is measured on the credit received, so when wide quotes eat most of the credit it fires at once. Use mid or a
-partial spread for monthlies before 2017.
+Exits: take profit and stop compare the mid with the mid at entry (options only), so assuming worse fills never fires a rule by itself. `min_credit` and
+`min_credit_pct` skip trades that pay too little, on the credit after the assumed fill.
+
+Market filters: values from closes strictly before the session (`optbt/structures/market.py`): VIX, its 1-year percentile, VIX/VIX3M, realized vol, VIX minus
+realized vol, S&P versus its average, n-day return, distance from the 1-year high. `indicators.csv` comes from the Cboe index files. Your own series:
+`market/signals/<name>.csv` with date,value; it counts from the next session, expires after 35 days, and no value means no trade.
+
+Delta hedge: trades the forward of the first expiry. Put on and taken off with the options; between, by interval, once a day, or when the package delta leaves a
+band, filled one grid step later. Delta uses each leg's own implied vol (no skew adjustment). Cost default 0.15 index points per unit.
+
+Sweep: up to 3 settings and 200 combinations run side by side over the same days; identical to running them one by one. H1/H2 are the Sharpes of the two halves.
+
+Missing data: Cboe lacks 2013-01-08, 2013-01-18, 2013-02-13 and 2020-03-06 (the monthly set five more). A trade expiring on a missing session settles on the
+official value of that day. Two closes were corrected against Cboe: 2019-08-12 (2883.75) and 2021-08-11 (4447.70).
 
 Rules: strikes are chosen on the prices standing at the entry time; minute data fills one minute later. Exits are checked at mid and filled at the next
 quote. Trades held to expiry settle on the official close. Events are calendar dates known in advance (`optbt/events.py`); Fed chair dates are speeches

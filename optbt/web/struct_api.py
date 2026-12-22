@@ -16,7 +16,9 @@ import pandas as pd
 
 from optbt import events
 from optbt.structures import engine as E
-from optbt.structures.spec import StructureError, StructureSpec
+from optbt.structures import sweep as W
+from optbt.structures.market import MarketData
+from optbt.structures.spec import FILTERS, StructureError, StructureSpec
 
 
 def clean(o):
@@ -57,6 +59,7 @@ class StructWorkspace:
             st = MinuteStore(minute, market)
             for r in sorted(st.roots(), key=lambda x: x != "SPXW"):
                 self.src[f"minute:{r}"] = MinuteSource(st, r)
+        self.market = MarketData(market)
         self.jobs, self._lock = {}, threading.Lock()
 
     def info(self):
@@ -65,34 +68,95 @@ class StructWorkspace:
             d = s.days()
             if d:
                 out.append(dict(id=k, root=s.root, kind=s.kind, label=f"{'SPX' if s.root == 'SPXW' else s.root} · {s.label}", first=d[0], last=d[-1], days=len(d)))
-        return clean(dict(sources=out, events={k: dict(n=len(v), coverage=events.COVERAGE[k]) for k, v in events.EVENTS.items()}))
+        return clean(dict(sources=out, events={k: dict(n=len(v), coverage=events.COVERAGE[k]) for k, v in events.EVENTS.items()},
+                          filters=[dict(id=k, **(FILTERS.get(k) or dict(label=k[5:] + " (your file)", unit=""))) for k in self.market.available()],
+                          axes=[dict(id=k, label=a["label"], ex=a["ex"]) for k, a in W.AXES.items()], sweep_limit=W.LIMIT))
 
     def start(self, req: dict) -> dict:
         if req.get("source") not in self.src:
             raise StructureError("source", f"unknown data source {req.get('source')!r}")
         spec = StructureSpec.from_dict(dict(req.get("spec") or {}, root=self.src[req["source"]].root))
-        nav = float(req.get("nav") or 1e6)
-        if nav <= 0:
-            raise StructureError("nav", "account must be positive")
+        nav = self._nav(req)
         jid = uuid.uuid4().hex[:10]
         self.jobs[jid] = dict(id=jid, status="running", stage="starting")
         threading.Thread(target=self._work, args=(jid, req, spec, nav), daemon=True).start()
         return self.jobs[jid]
 
+    @staticmethod
+    def _nav(req):
+        nav = float(req.get("nav") or 1e6)
+        if nav <= 0:
+            raise StructureError("nav", "account must be positive")
+        return nav
+
+    def _period(self, req, spec, j):
+        """-> source, start, end, notes"""
+        s, a, b, note = self.src[req["source"]], req.get("start") or None, req.get("end") or None, []
+        if req.get("calmest"):
+            from optbt.structures.sources import calmest
+            j["stage"] = "finding the calmest stretch"
+            a, b, v = calmest(s, int(req["calmest"]))
+            note = [f"calmest {int(req['calmest'])}-day stretch by intraday range: {a.date()} to {b.date()}, average range {v:.2%}. Picked with hindsight."]
+        if s.kind in ("hour", "quotes") and spec.dte == 0 and (spec.take_profit or spec.stop_loss or spec.touch or spec.hedge != "none"):
+            note.append("Warning: same-day exits and hedges are only checked once an hour here. Do not trust this result; use the 1-minute data.")
+        return s, a, b, note
+
+    # ---- sweeps ----
+    def start_sweep(self, req: dict) -> dict:
+        if req.get("source") not in self.src:
+            raise StructureError("source", f"unknown data source {req.get('source')!r}")
+        combos, nav = W.expand(dict(req.get("spec") or {}), req.get("axes") or []), self._nav(req)
+        jid = uuid.uuid4().hex[:10]
+        self.jobs[jid] = dict(id=jid, status="running", stage="starting")
+        threading.Thread(target=self._sweep, args=(jid, req, combos, nav), daemon=True).start()
+        return self.jobs[jid]
+
+    def _sweep(self, jid, req, combos, nav):
+        j = self.jobs[jid]
+        try:
+            with self._lock:
+                root = self.src[req["source"]].root
+                specs = []
+                for _, d in combos:
+                    try:
+                        specs.append(StructureSpec.from_dict(dict(d, root=root)))
+                    except StructureError:
+                        pass
+                note, a, b, s = [], None, None, self.src[req["source"]]
+                for sp in sorted(specs, key=lambda x: (x.dte, x.take_profit == x.stop_loss == 0 and not x.touch and x.hedge == "none"))[:1]:
+                    s, a, b, note = self._period(req, sp, j)
+                rows = W.run_sweep(combos, root, s, a, b, nav, lambda k, n: j.update(stage=f"{len(combos)} combinations · day {k} of {n}"), self.market)
+            d = self._dir(req.get("name") or "sweep", self.runs_dir / "_sweeps")
+            days = [x for x in s.days() if (a is None or x >= pd.Timestamp(a)) and (b is None or x <= pd.Timestamp(b))]
+            out = dict(id=d.name, request=req, rows=rows, notes=note, start=days[0], end=days[-1], days=len(days), created=time.time())
+            (d / "sweep.json").write_text(json.dumps(clean(out)))
+            j.update(status="done", stage="done", sweep_id=d.name)
+        except Exception as e:  # shown on the page
+            j.update(status="error", stage="error", error=str(e) or type(e).__name__, field=getattr(e, "field", None), trace=traceback.format_exc()[-1500:])
+
+    def list_sweeps(self):
+        out = []
+        for f in (self.runs_dir / "_sweeps").glob("*/sweep.json"):
+            s = json.loads(f.read_text())
+            out.append(dict(id=s["id"], n=len(s["rows"]), axes=[a["key"] for a in s["request"]["axes"]], start=s["start"], end=s["end"], created=s["created"]))
+        return sorted(out, key=lambda x: -x["created"])
+
+    def get_sweep(self, sid):
+        f = self.runs_dir / "_sweeps" / Path(sid).name / "sweep.json"
+        if not f.exists():
+            raise KeyError(sid)
+        return json.loads(f.read_text())
+
+    def sweep_csv(self, sid):
+        s = self.get_sweep(sid)
+        return pd.DataFrame([dict(r["values"], **{k: v for k, v in r.items() if k not in ("values", "spec")}) for r in s["rows"]]).to_csv(index=False)
+
     def _work(self, jid, req, spec, nav):
         j = self.jobs[jid]
         try:
             with self._lock:
-                s, a, b = self.src[req["source"]], req.get("start") or None, req.get("end") or None
-                note = []
-                if req.get("calmest"):
-                    from optbt.structures.sources import calmest
-                    j["stage"] = "finding the calmest stretch"
-                    a, b, v = calmest(s, int(req["calmest"]))
-                    note = [f"calmest {int(req['calmest'])}-day stretch by intraday range: {a.date()} to {b.date()}, average range {v:.2%}. Picked with hindsight."]
-                if s.kind in ("hour", "quotes") and spec.dte == 0 and (spec.take_profit or spec.stop_loss or spec.touch):
-                    note.append("Warning: same-day exits checked only once an hour. Do not trust this result; use the 1-minute data.")
-                r = E.run_structure(spec, s, a, b, nav, lambda k, n: j.update(stage=f"day {k} of {n}"))
+                s, a, b, note = self._period(req, spec, j)
+                r = E.run_structure(spec, s, a, b, nav, lambda k, n: j.update(stage=f"day {k} of {n}"), self.market)
             if r.trades.empty:
                 raise ValueError("no trades. " + "; ".join(r.notes[:4]))
             d = self._dir(req.get("name") or "structure")
@@ -104,12 +168,14 @@ class StructWorkspace:
         except Exception as e:  # shown on the page
             j.update(status="error", stage="error", error=str(e) or type(e).__name__, field=getattr(e, "field", None), trace=traceback.format_exc()[-1500:])
 
-    def _dir(self, name):
+    def _dir(self, name, base=None):
+        base = base or self.runs_dir
+        base.mkdir(exist_ok=True)
         slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:48] or "structure"
         v = 1
-        while (self.runs_dir / f"{slug}-v{v}").exists():
+        while (base / f"{slug}-v{v}").exists():
             v += 1
-        d = self.runs_dir / f"{slug}-v{v}"
+        d = base / f"{slug}-v{v}"
         d.mkdir()
         return d
 

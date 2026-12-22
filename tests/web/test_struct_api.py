@@ -39,3 +39,23 @@ def test_errors_name_the_field(client):
     assert r.status_code == 400 and r.json()["field"] == "legs"
     assert client.post("/api/st/run", json=dict(source="x", spec={})).json()["field"] == "source"
     assert client.get("/api/st/runs/nope").status_code == 404
+
+
+def _sweep(c, **kw):
+    r = c.post("/api/st/sweep", json=dict(dict(source="minute:SPXW", name="S 1", spec=dict(legs=CONDOR, size=dict(kind="max_loss", value=1)), axes=[dict(key="wing", values="5, 10"), dict(key="stop_loss", values="0 1")]), **kw))
+    j = r.json()
+    while j.get("status") == "running":
+        time.sleep(.02); j = c.get(f"/api/st/jobs/{j['id']}").json()
+    return r, j
+
+
+def test_sweep_matches_a_single_run_and_is_kept(client):
+    _, j = _sweep(client); assert j["status"] == "done", j
+    s = client.get(f"/api/st/sweeps/{j['sweep_id']}").json()
+    assert len(s["rows"]) == 4 and s["days"] == 6
+    one = client.get(f"/api/st/runs/{_run(client)['run_id']}").json()["summary"]
+    row = next(r for r in s["rows"] if r["values"] == dict(wing=10, stop_loss=0))
+    assert row["cagr"] == pytest.approx(one["cagr"]) and row["trades"] == one["trades"]
+    assert len(client.get(f"/api/st/sweeps/{s['id']}/table.csv").text.splitlines()) == 5
+    assert len(client.get("/api/st/sweeps").json()) == 1 and len(client.get("/api/st/runs").json()) == 1
+    r, j = _sweep(client, axes=[dict(key="wing", values="x")]); assert r.status_code == 400 and j["field"] == "sweep"

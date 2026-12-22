@@ -40,6 +40,9 @@ class MinuteView:
         f = self.s.F.get(d) if d is not None else None
         return np.full(len(self.m), np.nan) if f is None else np.where(self.s.F_age[d] <= MAX_AGE, f, np.nan)
 
+    def tau(self, e):
+        return years_left(self.day, self.s.end, self.m, e)
+
     def chain(self, e, j):
         s, c = self.s, self.s.contracts
         ix = c.index[c.expiry == e].to_numpy()
@@ -75,6 +78,9 @@ class MinuteSource:
 
     def days(self):
         return self.store.days(self.root)
+
+    def settlement(self, expiry) -> float:
+        return float(self.store.close(self.root).get(expiry, np.nan))
 
     def _contracts(self, day):
         if day not in self._c:
@@ -152,6 +158,9 @@ class HourView:
     def forward(self, e):
         return self.fit[e].F.to_numpy(float) if e in self.fit else np.full(len(self.m), np.nan)
 
+    def tau(self, e):
+        return years_left(self.day, self.end, self.m, e)
+
     def _px(self, e, ty, K, j):
         p = self.fit[e].iloc[j]
         T = float(years_left(self.day, self.end, self.m[j], e))
@@ -213,6 +222,9 @@ class HourSource:
     def days(self):
         return self._days
 
+    def settlement(self, expiry) -> float:
+        return float(self.close.get(expiry, np.nan))
+
     def expiries(self, day):
         return sorted(self.g[day].expiry.unique())
 
@@ -264,8 +276,10 @@ class QuoteView:
 
     def left(self, e, j):
         """years to the settlement: the close for PM, the open of the settlement day for AM contracts"""
-        t = years_left(self.day, self.end, self.m[j], e)
-        return float(t) - (1 / 252.0 if self.am else 0.0)
+        return float(self.tau(e)[j])
+
+    def tau(self, e):
+        return years_left(self.day, self.end, self.m, e) - (1 / 252.0 if self.am else 0.0)
 
     def chain(self, e, j):
         b, a = self.b[:, j], self.a[:, j]
@@ -299,6 +313,9 @@ class QuoteHourSource:
 
     def days(self):
         return self._days
+
+    def settlement(self, expiry) -> float:
+        return float(self.settle.get(expiry, np.nan))
 
     def expiries(self, day):
         e = sorted(self.fw[day].expiry.unique())

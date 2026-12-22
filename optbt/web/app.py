@@ -340,6 +340,27 @@ def create_app(ws: Workspace, data=None, rv=None, st=None):
             except KeyError:
                 raise HTTPException(status_code=404, detail="not found") from None
 
+        @app.post("/api/st/sweep")
+        def st_sweep(req: dict):
+            try:
+                return st.start_sweep(req)
+            except StructureError as e:
+                return JSONResponse({"error": str(e), "field": e.field}, status_code=400)
+            except (ValueError, TypeError, KeyError) as e:
+                return JSONResponse({"error": str(e), "field": None}, status_code=400)
+
+        @app.get("/api/st/sweeps")
+        def st_sweeps():
+            return st.list_sweeps()
+
+        @app.get("/api/st/sweeps/{sid}")
+        def st_sweep_one(sid: str):
+            return _known(st.get_sweep, sid)
+
+        @app.get("/api/st/sweeps/{sid}/table.csv")
+        def st_sweep_csv(sid: str):
+            return PlainTextResponse(_known(st.sweep_csv, sid), headers={"Content-Disposition": f"attachment; filename={Path(sid).name}.csv"})
+
         @app.get("/api/st/jobs/{jid}")
         def st_job(jid: str):
             return _known(st.jobs.__getitem__, jid)

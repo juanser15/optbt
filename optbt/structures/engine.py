@@ -4,6 +4,10 @@ A source gives `days()`, `expiries(day)` and `view(day, expiries)`; a view gives
 chains, leg paths (mid and half-spread) and forwards. Timing:
 - strikes are chosen on what stands at the entry time; the fill is `view.entry_lag` grid steps later (minute data: 1 minute)
 - take-profit, stop and touch are checked on every later grid point at mid; the close is filled one grid step after the signal
+- take-profit and stop compare mid with mid at entry, so the fill assumption never triggers a rule by itself
+- the delta hedge trades the forward of the first expiry: put on and taken off together with the options; in between, decided on a grid
+  point and filled `entry_lag` steps later
+- market filters use closes before the entry day
 - a trade held to expiry settles on the official close; legs with a later expiry are closed at the last quote of that day
 - skip rules use only the published calendar, so they are known at entry
 P&L in index points per structure, dollars = points x 100 x lots. The account is marked at mid every evening."""
@@ -15,6 +19,7 @@ import numpy as np
 import pandas as pd
 
 from optbt import events
+from optbt.pricing.bs import bs_greeks, implied_vol
 from optbt.structures.spec import StructureError, StructureSpec
 
 MULT = 100.0
@@ -36,6 +41,17 @@ class Trade:
     mark: np.ndarray = None
     fees: float = 0.0              # points per structure
     done: dict = field(default_factory=dict)
+    ref: float = 0.0               # premium at mid at entry
+    h: float = 0.0                 # hedge: units of the forward held per structure
+    hcash: float = 0.0             # hedge cash in points, costs included
+    hF: float = 0.0                # last forward used to mark the hedge
+    hn: int = 0                    # hedge trades
+    hday: object = None
+    hm: int = -10 ** 6             # minute of the last interval hedge
+
+    @property
+    def hedge(self) -> float:
+        return self.hcash + self.h * self.hF
 
 
 def payoff_min(legs, qty) -> float:
@@ -108,8 +124,8 @@ def _step(t: Trade, view, spec: StructureSpec, j0: int):
     js = np.arange(n)
     sig, why = n, None
     live = (js > j0) & ok
-    pnl = t.qty @ np.where(np.isfinite(mid), mid, 0.0) + t.premium   # points versus entry fills
-    ref = abs(t.premium)
+    pnl = t.qty @ np.where(np.isfinite(mid), mid, 0.0) + t.ref       # points, mid versus mid at entry
+    ref = abs(t.ref)
     if spec.take_profit > 0 and ref > 0:
         h = np.where(live & (pnl >= spec.take_profit * ref))[0]
         if len(h) and h[0] < sig:
@@ -154,6 +170,126 @@ def _step(t: Trade, view, spec: StructureSpec, j0: int):
             t.mark[i] = mid[i, v[-1]]
 
 
+def leg_delta(view, leg) -> np.ndarray:
+    """delta of one option along the day's grid, implied vol backed out of its own mid; NaN without a price"""
+    memo = getattr(view, "deltas", None)
+    if memo is not None and leg in memo:
+        return memo[leg]
+    e, ty, k = leg
+    p, F, T = view.path([leg])[0][0], np.asarray(view.forward(e), float), np.asarray(view.tau(e), float)
+    ok = np.isfinite(p) & np.isfinite(F) & (T > 0)
+    d = np.full(len(F), np.nan)
+    if ok.any():
+        tt, kk = np.full(ok.sum(), ty), np.full(ok.sum(), float(k))
+        iv = implied_vol(p[ok], F[ok], kk, T[ok], 0.0, 0.0, tt, iters=45)
+        g = bs_greeks(F[ok], kk, T[ok], np.where(np.isfinite(iv), iv, 0.2), 0.0, 0.0, tt)["delta"]
+        itm = np.where(ty == "C", F[ok] > k, F[ok] < k) * (1.0 if ty == "C" else -1.0)
+        d[ok] = np.where(np.isfinite(iv), g, itm)                    # no time value left: 0 or 1
+    if memo is not None:
+        memo[leg] = d
+    return d
+
+
+def package_delta(t: Trade, view) -> np.ndarray:
+    return sum(q * leg_delta(view, l) for l, q in zip(t.legs, t.qty))
+
+
+def _hedge(t: Trade, view, spec: StructureSpec, j0: int):
+    """run the delta hedge of this day from grid point j0 (entry) or the open (-1) to the close of the trade or of the day"""
+    F, m = np.asarray(view.forward(t.end), float), view.m
+    n = len(m)
+    stop = n
+    if t.done and t.done["why"] != "expiry":
+        stop = int(np.searchsorted(m, t.done["m"]))
+    D, fin = package_delta(t, view), np.isfinite(F)
+
+    def trade(dq, px):
+        t.hcash -= dq * px + abs(dq) * spec.hedge_cost
+        t.h += dq
+        t.hn += 1
+
+    j = max(j0, 0)
+    first = j0 >= 0                                                  # always hedged at entry
+    while j < stop:
+        ok = (np.arange(n) >= j) & np.isfinite(D)
+        if not first:
+            if spec.hedge == "band":
+                ok &= np.abs(D + t.h) > spec.hedge_band
+            elif spec.hedge == "interval":
+                ok &= np.ones(n, bool) if t.hday != view.day else m >= t.hm + spec.hedge_every
+            else:
+                ok &= (m >= min(spec.hedge_m, m[-1])) if t.hday != view.day else False
+        c = np.where(ok[:stop])[0]
+        if not len(c):
+            break
+        s = int(c[0])
+        f = np.where(fin & (np.arange(n) >= s + (0 if first else view.entry_lag)))[0]
+        if not len(f) or f[0] >= stop:
+            break
+        if abs(D[s] + t.h) > 1e-6:
+            trade(-D[s] - t.h, F[f[0]])
+        if spec.hedge != "daily" or not first or m[s] >= spec.hedge_m:
+            t.hday, t.hm = view.day, int(m[s])
+        first, j = False, max(int(f[0]), s + 1)
+    g = np.where(fin[:min(stop + 1, n)])[0]
+    if len(g) and (j0 < 0 or g[-1] >= j0):
+        t.hF = float(F[g[-1]])
+    if t.done:
+        if t.done["why"] == "expiry":
+            t.hF = float(view.settle)
+        if abs(t.h) > 1e-9:
+            trade(-t.h, t.hF)
+
+
+class DayCache:
+    """one day of a source, read once and shared by many specs"""
+
+    def __init__(self, src):
+        self.src, self.day, self.v, self.e = src, None, {}, None
+
+    def days(self):
+        return self.src.days()
+
+    def settlement(self, expiry):
+        return self.src.settlement(expiry)
+
+    def _new(self, day):
+        if day != self.day:
+            self.day, self.v, self.e = day, {}, None
+
+    def expiries(self, day):
+        self._new(day)
+        if self.e is None:
+            self.e = self.src.expiries(day)
+        return self.e
+
+    def view(self, day, expiries):
+        self._new(day)
+        k = tuple(expiries)
+        if k not in self.v:
+            self.v[k] = _Memo(self.src.view(day, expiries))
+        return self.v[k]
+
+
+class _Memo:
+    def __init__(self, v):
+        self._v, self._ch, self._p, self.deltas = v, {}, {}, {}
+
+    def __getattr__(self, k):
+        return getattr(self._v, k)
+
+    def chain(self, e, j):
+        if (e, j) not in self._ch:
+            self._ch[e, j] = self._v.chain(e, j)
+        return self._ch[e, j]
+
+    def path(self, legs):
+        for l in legs:
+            if l not in self._p:
+                self._p[l] = tuple(x[0] for x in self._v.path([l]))
+        return np.array([self._p[l][0] for l in legs]), np.array([self._p[l][1] for l in legs])
+
+
 @dataclass
 class StructureResult:
     trades: pd.DataFrame
@@ -162,13 +298,40 @@ class StructureResult:
     notes: list
 
 
-def run_structure(spec: StructureSpec, source, start=None, end=None, nav0: float = 1e6, progress=None) -> StructureResult:
+def run_structure(spec: StructureSpec, source, start=None, end=None, nav0: float = 1e6, progress=None, market=None) -> StructureResult:
+    return run_many([spec], source, start, end, nav0, progress, market, cache=False)[0]
+
+
+def run_many(specs, source, start=None, end=None, nav0: float = 1e6, progress=None, market=None, cache=True) -> list:
+    """many specs over the same days, side by side, so each day is read once. Same results as one by one."""
     days = [d for d in source.days() if (start is None or d >= pd.Timestamp(start)) and (end is None or d <= pd.Timestamp(end))]
     if not days:
         raise StructureError("start", "no data in that date range")
+    src = DayCache(source) if cache else source
+    G = [_walk(s, src, days, nav0, market) for s in specs]
+    for g in G:
+        next(g)
+    for n, day in enumerate(days):
+        for g in G:
+            g.send(day)
+        if progress:
+            progress(n + 1, len(days))
+    return [g.send(None) for g in G]
+
+
+def _walk(spec: StructureSpec, source, days, nav0, market):
+    """coroutine: send one session at a time, then None to get the StructureResult"""
+    if spec.filters:
+        if market is None:
+            raise StructureError("filters", "no market data loaded for the filters")
+        for r in spec.filters:
+            market.value(r.var, days[0], r.n)
     nav, live, rows, daily, contrib, notes, tid, miss = nav0, [], [], [], [], [], 0, {}
     legs_dte = {l.dte for l in spec.legs}
-    for n, day in enumerate(days):
+    while True:
+        day = yield
+        if day is None:
+            break
         exps = source.expiries(day)
         want, ev = {}, events.on(day)
         why_not = None
@@ -188,19 +351,41 @@ def run_structure(spec: StructureSpec, source, start=None, end=None, nav0: float
                     why_not = "skipped: " + "+".join(hit)
                 elif spec.skip_dates and any(x in spec.skip_dates for x in span):
                     why_not = "skipped: your dates"
+                elif spec.filters:
+                    why_not = market.passes(spec.filters, day)
         if why_not or nav <= 0:
             want = {}
-        need = {l[0] for t in live for l in t.legs} | set(want.values())
         day_pnl = {}
+        for t in live:
+            if t.end < day:                                          # the expiry session is missing from the data
+                S = source.settlement(t.end)
+                if not np.isfinite(S):
+                    notes.append(f"trade {t.id}: no official value for {t.end.date()}, left at its last mark")
+                x = np.array([(max(S - k, 0) if ty == "C" else max(k - S, 0)) if e == t.end and np.isfinite(S) else m for (e, ty, k), m in zip(t.legs, t.mark)])
+                b = t.qty @ t.mark + t.hedge
+                later = np.array([e > t.end for e, _, _ in t.legs])
+                fee = np.abs(t.qty[later]).sum() * spec.commission / MULT
+                t.fees += fee
+                t.done = dict(day=t.end, m=390, px=x, why="expiry", F=S)
+                if t.h:
+                    t.hF = S if np.isfinite(S) else t.hF
+                    t.hcash += t.h * t.hF - abs(t.h) * spec.hedge_cost
+                    t.h, t.hn = 0.0, t.hn + 1
+                day_pnl[t.id] = (t.qty @ x + t.hedge - b - fee) * MULT * t.lots
+        gone = [t for t in live if t.done]
+        live = [t for t in live if not t.done]
+        need = {l[0] for t in live for l in t.legs} | set(want.values())
         if need:
             try:
                 view = source.view(day, sorted(need))
             except KeyError as e:
                 notes.append(str(e)); view = None
             if view is not None:
-                before = {t.id: t.qty @ t.mark for t in live}
+                before = {t.id: t.qty @ t.mark + t.hedge for t in live}
                 for t in live:
                     _step(t, view, spec, -1)
+                    if spec.hedge != "none":
+                        _hedge(t, view, spec, -1)
                 if want:
                     j = int(np.searchsorted(view.m, spec.entry_m))
                     busy = sum(1 for t in live if not t.done or (t.done["day"] == day and t.done["m"] > spec.entry_m))
@@ -233,27 +418,31 @@ def run_structure(spec: StructureSpec, source, start=None, end=None, nav0: float
                                 lots = nav * spec.size / 100 / (risk * MULT) if risk > 0.01 else 0.0
                             else:
                                 lots = nav * spec.size / 100 / (F0 * MULT) if spec.size_kind == "notional" else spec.size
-                            if lots <= 0:
+                            if spec.min_credit and prem < spec.min_credit or spec.min_credit_pct and not (prem > 0 and prem / (prem + max(ml, 0)) * 100 >= spec.min_credit_pct):
+                                why_not = "credit below the minimum"
+                            elif lots <= 0:
                                 why_not = "no risk to size (arbitrage-looking quotes)"
                             else:
                                 tid += 1
-                                t = Trade(tid, day, int(view.m[jf]), legs, q, px, lots, F0, prem, min(l[0] for l in legs), ml, px.copy(), fee)
+                                t = Trade(tid, day, int(view.m[jf]), legs, q, px, lots, F0, prem, min(l[0] for l in legs), ml, px.copy(), fee, ref=float(-(q @ mid[:, jf])), hF=F0)
                                 before[t.id] = float(q @ px)
                                 _step(t, view, spec, jf)
+                                if spec.hedge != "none":
+                                    _hedge(t, view, spec, jf)
                                 live.append(t)
                 fee0 = {}
                 for t in live:
-                    v = t.qty @ (t.done["px"] if t.done else t.mark)
+                    v = t.qty @ (t.done["px"] if t.done else t.mark) + t.hedge
                     f = t.fees - getattr(t, "_paid", 0.0)
                     t._paid = t.fees
                     day_pnl[t.id] = (v - before[t.id] - f) * MULT * t.lots
         if why_not and why_not != "weekday":
             miss[why_not] = miss.get(why_not, 0) + 1
-        for t in [t for t in live if t.done]:
-            pts = float(t.qty @ (t.done["px"] - t.px)) - t.fees
+        for t in gone + [t for t in live if t.done]:
+            pts = float(t.qty @ (t.done["px"] - t.px)) - t.fees + t.hedge
             rows.append(dict(id=t.id, entry=t.day, entry_m=t.m, exit=t.done["day"], exit_m=t.done["m"], why=t.done["why"], expiry=t.end,
                              dte=(t.end - t.day).days, legs=" ".join(f"{q:+g}{ty}{k:g}" + (f"@{e:%m%d}" if e != t.end else "") for (e, ty, k), q in zip(t.legs, t.qty)),
-                             spot=t.F0, spot_exit=t.done["F"], move=t.done["F"] - t.F0, premium=t.premium, max_loss=t.max_loss, lots=t.lots, points=pts,
+                             spot=t.F0, spot_exit=t.done["F"], move=t.done["F"] - t.F0, premium=t.premium, max_loss=t.max_loss, lots=t.lots, points=pts, hedge_points=t.hedge, hedges=t.hn,
                              pnl=pts * MULT * t.lots, events="+".join(events.on(t.day)), events_life="+".join(events.between(t.day, t.end))))
         live = [t for t in live if not t.done]
         p = sum(day_pnl.values())
@@ -261,8 +450,6 @@ def run_structure(spec: StructureSpec, source, start=None, end=None, nav0: float
         r = p / nav if nav > 0 else 0.0
         nav += p
         daily.append((day, r, nav, len(live)))
-        if progress:
-            progress(n + 1, len(days))
     if live:
         notes.append(f"{len(live)} trade(s) still open on the last day: marked at mid, not in the trade list")
     notes += [f"{v} days without a trade: {k}" for k, v in sorted(miss.items(), key=lambda x: -x[1])]
@@ -271,7 +458,7 @@ def run_structure(spec: StructureSpec, source, start=None, end=None, nav0: float
     C = pd.DataFrame(contrib, columns=["day", "id", "ret"])
     if len(T):
         T["ret"] = T.id.map(C.groupby("id").ret.sum())
-    return StructureResult(T, D, C, notes)
+    yield StructureResult(T, D, C, notes)
 
 
 # ---- analysis --------------------------------------------------------------------------------------------------------
@@ -295,7 +482,7 @@ def trade_stats(t: pd.DataFrame) -> dict:
         return dict(trades=0)
     full = t.points <= -0.98 * t.max_loss if t.max_loss.notna().any() else pd.Series(False, index=t.index)
     return dict(trades=len(t), win=float((t.points > 0).mean()), avg_points=float(t.points.mean()), sum_points=float(t.points.sum()),
-                avg_premium=float(t.premium.mean()), full_losses=int(full.sum()), avg_move=float(t.move.abs().mean()), worst=float(t.ret.min()), best=float(t.ret.max()))
+                avg_premium=float(t.premium.mean()), avg_hedge=float(t.hedge_points.mean()) if "hedge_points" in t else 0.0, full_losses=int(full.sum()), avg_move=float(t.move.abs().mean()), worst=float(t.ret.min()), best=float(t.ret.max()))
 
 
 def worst(t: pd.DataFrame, n: int) -> pd.DataFrame:

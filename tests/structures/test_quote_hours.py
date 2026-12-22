@@ -71,3 +71,15 @@ def test_morning_contracts_have_less_time_left(base):
 def test_spread_of_the_trade_year():
     h = HalfSpread(dict(dte=[0, 3], mid=[1, 10], half=[[.1, .2], [.3, .4]], years={"2013": [[.5, .6], [.7, .8]]}))
     assert h(4, 10, 2013) == pytest.approx(.8) and h(4, 10, 2025) == pytest.approx(.4) and h(4, 10) == pytest.approx(.4)
+
+
+def test_missing_expiry_session_settles_on_the_official_value_of_that_day(base):
+    s = QuoteHourSource(base, "SPXW", base / "market")
+    mon = pd.Timestamp("2016-01-19")
+    s.settle[mon] = 1700.                                             # a later close that must not be used
+    s.fw[mon] = s.fw.pop(FR).assign(day=mon, expiry=mon)              # Friday is missing from the data
+    s._days = [TH, mon]
+    view = s.view
+    s.view = lambda d, e: view(d, e) if d == TH else (_ for _ in ()).throw(KeyError("no quotes"))
+    t = run_structure(sp("SPXW"), s).trades
+    assert len(t) == 1 and t.exit[0] == FR and t.points[0] == pytest.approx(t.premium[0] - 20, abs=1e-9)

@@ -8,9 +8,12 @@ legs      list of {type C|P, qty (+buy, -sell), by, value, ref, dte}
                offset_pct  same, in % of the forward
           dte: optional target days for this leg only (calendars)
 dte       {target, min, max} calendar days; the listed expiry nearest to target inside [min, max]
-entry     {time "10:00", weekdays [0..4] (empty = every day), max_open}
+entry     {time "10:00", weekdays [0..4] (empty = every day), max_open, min_credit points, min_credit_pct % of the wing width; 0 = off}
+filters   list of {var, op > or <, value, n}: market conditions at the previous close, all must hold (optbt/structures/market.py)
+hedge     {mode none|interval|daily|band, every minutes, time, band package delta, cost index points per unit traded}: delta hedge in the S&P future
 exit      {mode expiry|time, time "15:50", dte (close when this many days are left), take_profit, stop_loss, touch}
-          take_profit / stop_loss are multiples of the premium at entry (0.5 = half the credit earned; 1.0 = lost one credit). 0 = off
+          take_profit / stop_loss are multiples of the premium at entry, options only and measured mid to mid, so they fire at the same
+          moment whatever fill you assume (0.5 = half the credit earned; 1.0 = lost one credit). 0 = off
 fills     {spread_frac 0 = mid .. 1 = pay the full half-spread, commission $ per contract}
 size      {kind max_loss|notional|contracts, value}   max_loss/notional in % of the account
 skip      {events [FOMC, jobs, CPI, chair], scope entry|life, dates [..]}"""
@@ -29,6 +32,16 @@ class StructureError(ValueError):
         self.field = fld
 
 
+FILTERS = {
+    "vix": dict(label="VIX", unit=""),
+    "vix_rank": dict(label="VIX percentile, 1 year", unit="0-100"),
+    "vix_ts": dict(label="VIX / VIX3M", unit="above 1 = inverted"),
+    "rv": dict(label="S&P realized vol", unit="%", n=20),
+    "vix_rv": dict(label="VIX minus realized vol", unit="vol points", n=20),
+    "trend": dict(label="S&P vs its average", unit="% above", n=50),
+    "ret": dict(label="S&P return", unit="%", n=5),
+    "dd": dict(label="S&P below its 1-year high", unit="% (negative)"),
+}
 BY = ("delta", "pct", "points", "offset", "offset_pct")
 
 
@@ -64,6 +77,14 @@ class Leg:
 
 
 @dataclass(frozen=True)
+class Rule:
+    var: str
+    op: str
+    value: float
+    n: int = 0
+
+
+@dataclass(frozen=True)
 class StructureSpec:
     root: str
     legs: tuple
@@ -86,6 +107,14 @@ class StructureSpec:
     skip_events: tuple = ()
     skip_scope: str = "entry"
     skip_dates: frozenset = field(default_factory=frozenset)
+    min_credit: float = 0.0
+    min_credit_pct: float = 0.0
+    filters: tuple = ()
+    hedge: str = "none"
+    hedge_every: int = 60
+    hedge_m: int = 360
+    hedge_band: float = 0.05
+    hedge_cost: float = 0.15
 
     @classmethod
     def from_dict(cls, d: dict) -> "StructureSpec":
@@ -134,11 +163,33 @@ class StructureSpec:
             dates = frozenset(pd.to_datetime(list(k.get("dates") or [])))
         except ValueError as er:
             raise StructureError("skip", f"bad date in the skip list: {er}") from er
+        rules = []
+        for r in d.get("filters") or []:
+            v = str(r.get("var", ""))
+            if v not in FILTERS and not (v.startswith("file:") and len(v) > 5):
+                raise StructureError("filters", f"unknown market filter {v!r}")
+            if r.get("op") not in (">", "<"):
+                raise StructureError("filters", "a filter compares with > or <")
+            if r.get("value") in (None, ""):
+                raise StructureError("filters", "a filter needs a number to compare with")
+            has_n = "n" in FILTERS.get(v, {})
+            rules.append(Rule(v, r["op"], _num(r, "value", 0, "filters"), int(_num(r, "n", FILTERS[v]["n"], "filters", 1, 500)) if has_n else 0))
+            if v in ("rv", "vix_rv") and rules[-1].n < 5:
+                raise StructureError("filters", "realized vol needs at least 5 days")
+        h = d.get("hedge") or {}
+        hm = h.get("mode") or "none"
+        if hm not in ("none", "interval", "daily", "band"):
+            raise StructureError("hedge", "hedge must be none, interval, daily or band")
+        mcp = _num(e, "min_credit_pct", 0, "min_credit_pct", 0, 99)
+        if mcp and (len({l.dte for l in legs}) > 1):
+            raise StructureError("min_credit_pct", "a minimum in % of the width needs one expiry for all legs; use points")
         sp = cls(str(d.get("root", "SPXW")).upper(), tuple(legs), tgt, lo, hi, hhmm(e.get("time", "10:00")),
                  tuple(sorted({int(w) for w in e.get("weekdays") or ()})), int(_num(e, "max_open", 1, "max_open", 1)), mode,
                  hhmm(x.get("time") or "15:50"), int(_num(x, "dte", 0, "exit", 0)), _num(x, "take_profit", 0, "take_profit", 0),
                  _num(x, "stop_loss", 0, "stop_loss", 0), bool(x.get("touch")), _num(fi, "spread_frac", 0, "spread_frac", 0, 2),
-                 _num(fi, "commission", 0.65, "commission", 0), kind, _num(s, "value", 1, "size", 1e-9), ev, k.get("scope", "entry"), dates)
+                 _num(fi, "commission", 0.65, "commission", 0), kind, _num(s, "value", 1, "size", 1e-9), ev, k.get("scope", "entry"), dates,
+                 _num(e, "min_credit", 0, "min_credit", 0), mcp, tuple(rules), hm, int(_num(h, "every", 60, "hedge", 1)), hhmm(h.get("time") or "15:30"),
+                 _num(h, "band", 0.05, "hedge", 0.001), _num(h, "cost", 0.15, "hedge", 0))
         if not 1 <= sp.entry_m < 390:
             raise StructureError("time", "entry must be between 09:31 and 15:59 New York")
         if mode == "time" and not 1 < sp.exit_m <= 390:
