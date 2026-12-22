@@ -4,6 +4,7 @@ Minute m is the END of the minute: m = 1 is 09:31 ET, m = 390 is 16:00. Column m
 stamped at or before m, and `age[c, m]` the minutes since it was stamped, so nothing at m knows about m + 1."""
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -65,17 +66,23 @@ def build_session(root, day, contracts, quotes, fwd, settle, max_dte=0, end=None
 
 
 class MinuteStore:
-    """Sessions under base/<ROOT>/{q,c,f}_YYYYMMDD.parquet; closes from market/<ROOT>.csv (SPX.csv for SPXW)."""
+    """Sessions under base/<ROOT>/{q,c,f}_YYYYMMDD.parquet; closes from market/<ROOT>.csv (SPX.csv for SPXW).
 
-    def __init__(self, base: str, market: str):
+    base/RESERVED.json {"from": date} hides every later session unless open_reserved=True, so an exploratory run can
+    not touch the final check by accident."""
+
+    def __init__(self, base: str, market: str, open_reserved: bool = False):
         self.base, self.market = Path(base), Path(market)
+        f = self.base / "RESERVED.json"
+        self.reserved_from = pd.Timestamp(json.loads(f.read_text())["from"]) if f.exists() and not open_reserved else None
         self._close = {}
 
     def roots(self) -> list[str]:
         return sorted(p.name for p in self.base.iterdir() if p.is_dir() and any(p.glob("q_*.parquet")))
 
     def days(self, root: str) -> list[pd.Timestamp]:
-        return [pd.Timestamp(p.stem[2:]) for p in sorted((self.base / root).glob("q_*.parquet"))]
+        d = [pd.Timestamp(p.stem[2:]) for p in sorted((self.base / root).glob("q_*.parquet"))]
+        return [x for x in d if self.reserved_from is None or x < self.reserved_from]
 
     def close(self, root: str) -> pd.Series:
         if root not in self._close:
@@ -84,6 +91,8 @@ class MinuteStore:
         return self._close[root]
 
     def session(self, root: str, day, max_dte: int = 0) -> Session:
+        if self.reserved_from is not None and pd.Timestamp(day) >= self.reserved_from:
+            raise PermissionError(f"{pd.Timestamp(day).date()} is reserved for the final check")
         s = pd.Timestamp(day).strftime("%Y%m%d")
         d = self.base / root
         c = pd.read_parquet(d / f"c_{s}.parquet")
