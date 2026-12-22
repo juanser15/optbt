@@ -167,6 +167,25 @@ class RVResult:
     notes: list
 
 
+class _Days:
+    """One session at a time out of a day-sorted panel, as slices instead of a second copy of the data."""
+
+    def __init__(self, p: pd.DataFrame, start, end):
+        d = p.day.to_numpy()
+        if len(d) and (d[1:] < d[:-1]).any():
+            p = p.sort_values("day", kind="stable")
+            d = p.day.to_numpy()
+        lo = 0 if start is None else int(np.searchsorted(d, np.datetime64(pd.Timestamp(start))))
+        hi = len(d) if end is None else int(np.searchsorted(d, np.datetime64(pd.Timestamp(end)), "right"))
+        u, i = np.unique(d[lo:hi], return_index=True)
+        e = np.r_[i[1:], hi - lo]
+        self.p, self.at = p, {pd.Timestamp(x): (lo + a, lo + b) for x, a, b in zip(u, i, e)}
+
+    def get(self, day, default):
+        ab = self.at.get(day)
+        return default if ab is None else self.p.iloc[ab[0]:ab[1]]
+
+
 def _model(k: Key, day, chain: pd.DataFrame, spot: float, iv: float | None) -> tuple[float, float]:
     """(price, delta) of contract k today from its last implied vol (else the nearest strike's of that expiry today)."""
     from optbt.pricing.bs import bs_greeks, bs_price
@@ -190,15 +209,8 @@ def run(strategy, panels: dict[str, pd.DataFrame], start=None, end=None, nav0: f
     from optbt.metrics.core import summarize
     costs = costs or CostModel()
     roots = list(strategy.roots)
-    frames = {}
-    for r in roots:
-        p = panels[r]
-        if start is not None:
-            p = p[p.day >= pd.Timestamp(start)]
-        if end is not None:
-            p = p[p.day <= pd.Timestamp(end)]
-        frames[r] = {d: g for d, g in p.groupby("day", sort=True)}
-    days = sorted(set().union(*[set(f) for f in frames.values()]))
+    frames = {r: _Days(panels[r], start, end) for r in roots}
+    days = sorted(set().union(*[set(f.at) for f in frames.values()]))
     if not days:
         raise ValueError("no sessions in the requested range for " + ",".join(roots))
 

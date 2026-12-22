@@ -98,6 +98,7 @@ class RVWorkspace:
                 return self._work_intraday(j, req, strat)
             with self._lock:
                 panels = {}
+                self.store.release(strat.roots)
                 for r in strat.roots:
                     j["stage"] = f"loading {r} (first load builds the panel, about a minute per name)"
                     panels[r] = self.store.panel(r, getattr(strat, 'max_td', None))

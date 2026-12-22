@@ -141,12 +141,19 @@ class MultiStore:
         key = self._key(root)
         if not (p.exists() and meta.exists() and json.loads(meta.read_text()).get("key") == key):
             self._write(root, p, meta, key)
-        df = pd.read_parquet(p, filters=None if max_td is None else [("td", "<=", int(max_td))])
+        cols = ["day", "root", "expiry", "type", "strike", "ref", "F", "spot", "div", "td", "T", "iv", "delta", "gamma",
+                "vega", "volume", "split"]
+        df = pd.read_parquet(p, columns=cols, filters=None if max_td is None else [("td", "<=", int(max_td))])
         df["root"], df["type"] = df.root.astype("category"), df["type"].astype("category")
         for q in [q for q in self._mem if q[0] == root]:   # one version per root in memory
             del self._mem[q]
         self._mem[k] = df
         return df
+
+    def release(self, keep: list[str]) -> None:
+        """Forget panels of other roots: a full history of two large roots does not fit next to a third."""
+        for q in [q for q in self._mem if q[0] not in keep]:
+            del self._mem[q]
 
     def _write(self, root: str, p: Path, meta: Path, key: str) -> None:
         """Build one calendar year at a time, then flag spot jumps on the whole series."""
