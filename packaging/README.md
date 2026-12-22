@@ -1,0 +1,8 @@
+# optbt: S&P options backtester
+
+1. Install Python 3.11 or newer.
+2. In this folder run `python start.py`. The first run installs the libraries; then the browser opens by itself.
+3. Systematic > Intraday & weekly: pick a starting structure, change anything, press Run. Every run is kept and can be compared.
+
+Data inside: SPX same-day options every minute (Dec 9 2025 to Sep 3 2026, real bid/ask) and SPX hourly history since April 2013 (from trades).
+See structures.md for how prices are built and checked. The data is licensed: keep this folder private.
