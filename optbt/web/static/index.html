@@ -465,8 +465,8 @@ async function show(id){
   $('rvEv').innerHTML=`<b>${R.id}</b> · ${R.spec.strategy} on ${R.spec.roots.join(', ')} · ${R.days[0]} to ${R.days[R.days.length-1]} · options P&L $${Math.round(s.pnl_options).toLocaleString()}, hedge $${Math.round(s.pnl_hedge).toLocaleString()}, costs $${Math.round(s.total_costs).toLocaleString()}`+(s.notes&&s.notes.length?` · ${s.notes.length} data notes`:'');
   const tr=[{x:R.days,y:R.equity,name:R.id,line:{color:PAL[0],width:1.6}}]; let i=1;
   for(const o of overlay){if(o===id)continue;const O=await get(o);tr.push({x:O.days,y:O.equity,name:o,line:{color:PAL[i++%PAL.length],width:1.2}});}
-  Plotly.react('rvEq',tr,{...LAY,yaxis:{...LAY.yaxis,tickformat:'.2f'}},CFG);
-  Plotly.react('rvDd',[{x:R.days,y:R.drawdown,fill:'tozeroy',line:{color:'#c9522b',width:1},name:'drawdown'}],{...LAY,yaxis:{...LAY.yaxis,tickformat:'.0%'},showlegend:false},CFG);
+  Plotly.react('rvEq',tr,{...LAY,yaxis:{...LAY.yaxis,tickformat:(Math.max(...R.equity)-Math.min(...R.equity))<0.1?'.3f':'.2f'}},CFG);
+  Plotly.react('rvDd',[{x:R.days,y:R.drawdown,fill:'tozeroy',line:{color:'#c9522b',width:1},name:'drawdown'}],{...LAY,yaxis:{...LAY.yaxis,tickformat:Math.min(...R.drawdown)>-0.05?'.1%':'.0%'},showlegend:false},CFG);
   Plotly.react('rvTags',Object.entries(R.tags).map(([k,v],j)=>({x:R.days,y:v,name:k||'(untagged)',line:{width:1.4,color:PAL[j%PAL.length],dash:k.startsWith('hedge')?'dot':'solid'}})),{...LAY,yaxis:{...LAY.yaxis,tickprefix:'$'}},CFG);
   $('rvVega').style.display=$('rvVegaH').style.display=Object.keys(R.vega).length?'':'none';
   Plotly.react('rvVega',Object.entries(R.vega).map(([k,v],j)=>({x:R.days,y:v,name:k,line:{width:1.2,color:PAL[j%PAL.length]}})),{...LAY,yaxis:{...LAY.yaxis,tickprefix:'$'}},CFG);
