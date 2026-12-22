@@ -1,9 +1,10 @@
 """Price sources for the structure engine.
 
 MinuteSource   consolidated 1-minute bid/ask (MinuteStore). Mid = (bid + ask) / 2, half-spread = (ask - bid) / 2, quotes at most 5 min old.
-HourSource     hourly TRADE bars: there is no bid/ask before December 2025. For every expiry and hour a forward and a smooth smile are fitted
-               to the hour's trades (tools/build_hour_smiles.py); prices come from that fit, half-spreads from the table measured on the
-               2026 quotes. Grid points are the hour ends 10:00 .. 16:00."""
+QuoteHourSource  hourly bid/ask snapshots (Cboe, March 2012 to August 2023; tools/build_cboe_hours.py), PM-settled SPXW and AM-settled SPX.
+HourSource     hourly TRADE bars: no bid/ask in this set. For every expiry and hour a forward and a smooth smile are fitted
+               to the hour's trades (tools/build_hour_smiles.py); prices come from that fit, half-spreads from tables measured on
+               real quotes of the same year (2012-2023 Cboe; the 2026 table for 2024 on). Grid points are the hour ends 10:00 .. 16:00."""
 from __future__ import annotations
 
 import json
@@ -122,17 +123,19 @@ def smile_iv(p, x):
 
 
 class HalfSpread:
-    """measured half-spread (points) by days to expiry and option price; tick floor 0.025"""
+    """measured half-spread (points) by days to expiry and option price; tick floor 0.025. Table: dte, mid, half, and optionally
+    years = {"2013": half, ...}: a year listed there uses its own numbers, any other year the general one"""
 
     def __init__(self, table: dict | None):
         self.t = table
 
-    def __call__(self, dte, mid):
+    def __call__(self, dte, mid, year=None):
         mid = np.asarray(mid, float)
         if not self.t:
             return np.maximum(0.025, 0.02 * mid)
         d = self.t["dte"]
-        row = self.t["half"][max(i for i, v in enumerate(d) if v <= dte)]
+        half = self.t.get("years", {}).get(str(year), self.t["half"])
+        row = half[max(i for i, v in enumerate(d) if v <= dte)]
         return np.maximum(np.interp(mid, self.t["mid"], row), 0.025)
 
 
@@ -186,7 +189,7 @@ class HourView:
                     r = self._px(e, np.array([t]), np.array([k], float), j)
                     if r is not None:
                         mid[i, j] = r[0][0]
-        hs = np.array([np.minimum(self.spread((e - self.day).days, mid[i]), np.where(np.isfinite(mid[i]), np.maximum(mid[i], 0.025), np.nan)) for i, (e, _, _) in enumerate(legs)])
+        hs = np.array([np.minimum(self.spread((e - self.day).days, mid[i], self.day.year), np.where(np.isfinite(mid[i]), np.maximum(mid[i], 0.025), np.nan)) for i, (e, _, _) in enumerate(legs)])
         return mid, hs
 
 
@@ -225,6 +228,104 @@ class HourSource:
         r = {}
         for d, g in self.g.items():
             x = g[g.expiry == g.expiry.min()].F.dropna()
+            r[d] = float((x.max() - x.min()) / x.iloc[0]) if len(x) > 3 else np.nan
+        return pd.Series(r)
+
+
+def unpack(x):
+    """undo tools/trim_cboe_store.py: first bid + bid changes (d) + widths (w) -> bids and asks in cents"""
+    if "w0" not in x:
+        return x
+    for j in range(1, 7):
+        x[f"b{j}"] = x[f"b{j - 1}"] + x[f"d{j}"]
+    for j in range(7):
+        x[f"a{j}"] = x[f"b{j}"] + x[f"w{j}"]
+    return x
+
+
+class QuoteView:
+    entry_lag = 0
+
+    def __init__(self, day, g, F, settle, end, am):
+        self.day, self.settle, self.end, self.am = day, settle, end, am
+        self.m = np.array([60, 120, 180, 240, 300, 360, 390] if end == 390 else [60, 120, 180, 210])
+        n = len(self.m)
+        self.F = {e: np.asarray(r, float)[:n] for e, r in F.items()}
+        b, a = (g[[f"{c}{j}" for j in range(n)]].to_numpy(float) / 100 for c in "ba")
+        ok = (a > 0) & (b >= 0) & (a >= b)
+        dead = (g.expiry == day).to_numpy()
+        ok[dead, 0 if am else n - 1:] = False                            # AM: gone on the settlement day; PM: stops trading at the close
+        self.b, self.a = np.where(ok, b, np.nan), np.where(ok, a, np.nan)
+        self.k, self.ty, self.e = g.strike.to_numpy(float), g["type"].to_numpy(), g.expiry.to_numpy()
+        self.ix = {x: i for i, x in enumerate(zip(g.expiry, self.ty, self.k))}
+
+    def forward(self, e):
+        return self.F.get(e, np.full(len(self.m), np.nan))
+
+    def left(self, e, j):
+        """years to the settlement: the close for PM, the open of the settlement day for AM contracts"""
+        t = years_left(self.day, self.end, self.m[j], e)
+        return float(t) - (1 / 252.0 if self.am else 0.0)
+
+    def chain(self, e, j):
+        b, a = self.b[:, j], self.a[:, j]
+        ix = np.where((self.e == np.datetime64(e)) & (b > 0))[0]
+        F, T = self.forward(e)[j], self.left(e, j)
+        if len(ix) == 0 or not np.isfinite(F) or T <= 0:
+            return None
+        mid, k, ty = (a[ix] + b[ix]) / 2, self.k[ix], self.ty[ix]
+        iv = implied_vol(mid, F, k, T, 0.0, 0.0, ty)
+        dl = bs_greeks(F, k, T, np.where(np.isfinite(iv), iv, 0.2), 0.0, 0.0, ty)["delta"]
+        return pd.DataFrame(dict(type=ty, strike=k, mid=mid, iv=iv, delta=np.where(np.isfinite(iv), dl, np.nan)))
+
+    def path(self, legs):
+        x = [self.ix.get((e, t, float(k))) for e, t, k in legs]
+        nan = np.full(len(self.m), np.nan)
+        b, a = (np.array([v[i] if i is not None else nan for i in x]) for v in (self.b, self.a))
+        return (a + b) / 2, (a - b) / 2
+
+
+class QuoteHourSource:
+    kind = "quotes"
+
+    def __init__(self, base: str, root: str, market: str):
+        self.base, self.root, self.am = Path(base), root, root == "SPX"
+        self.label = "hourly bid/ask, " + ("monthly, morning settlement" if self.am else "weekly and daily expiries")
+        c = pd.read_csv(Path(market) / "SPX.csv", parse_dates=["Date"]).set_index("Date").Close
+        self.settle = pd.read_csv(Path(market) / "SET.csv", parse_dates=["DATE"]).set_index("DATE").SET if self.am else c
+        f = pd.read_parquet(self.base / f"{root}_fwd.parquet")
+        self.fw = {d: g for d, g in f[f.day.isin(c.index) & f.day.isin(self.settle.index)].groupby("day")}
+        self._days, self._c = sorted(self.fw), OrderedDict()
+
+    def days(self):
+        return self._days
+
+    def expiries(self, day):
+        e = sorted(self.fw[day].expiry.unique())
+        return [x for x in e if x > day] if self.am else e
+
+    def _month(self, day):
+        k = f"{day:%Y-%m}"
+        if k not in self._c:
+            x = unpack(pd.read_parquet(self.base / self.root / f"{k}.parquet"))
+            self._c[k] = {d: g for d, g in x.groupby("day")}
+            while len(self._c) > 2:
+                self._c.popitem(last=False)
+        return self._c[k]
+
+    def view(self, day, expiries):
+        f = self.fw[day]
+        g = self._month(day)[day]
+        g = g[g.expiry.isin(expiries)]
+        if g.empty and not (self.am and day in expiries):
+            raise KeyError(f"{self.root} {day.date()}: no quotes for the open expiries")
+        F = {r[0]: r[1:] for r in f[["expiry"] + [f"F{j}" for j in range(7)]].itertuples(index=False, name=None)}
+        return QuoteView(day, g, F, float(self.settle.loc[day]), int(f.end.iloc[0]), self.am)
+
+    def ranges(self):
+        r = {}
+        for d, f in self.fw.items():
+            x = f.loc[f.expiry.idxmin(), [f"F{j}" for j in range(6)]].astype(float).dropna()
             r[d] = float((x.max() - x.min()) / x.iloc[0]) if len(x) > 3 else np.nan
         return pd.Series(r)
 

@@ -542,6 +542,7 @@ const P={
  '0DTE iron condor, 10 points wide':{legs:condor(.15,10)},
  '0DTE iron condor, 50 points wide':{legs:condor(.15,50)},
  'Weekly iron condor (Mon to Fri)':{legs:condor(.15,.5,'offset_pct'),dte:[4,3,5],days:[0]},
+ 'Monthly iron condor (SPX, morning settlement)':{legs:condor(.15,.5,'offset_pct'),dte:[30,24,38],src:'quotes:SPX'},
  'Weekly put spread':{legs:[L(-1,'P','delta',.2),L(1,'P','offset_pct',-.75,1)],dte:[4,3,5],days:[0]},
  'Weekly strangle':{legs:[L(-1,'P','delta',.15),L(-1,'C','delta',.15)],dte:[4,3,5],days:[0],kind:'notional',size:100},
  'Iron fly':{legs:[L(-1,'P','points',0),L(1,'P','offset_pct',-.5,1),L(-1,'C','points',0),L(1,'C','offset_pct',.5,3)]},
@@ -559,9 +560,9 @@ function numb(){[...tb.rows].forEach((r,i)=>r.querySelector('.n').textContent=i+
 function put(p){tb.innerHTML='';p.legs.forEach(leg);const d=p.dte||[0,0,0];$('sDte').value=d[0];$('sDteMin').value=d[1];$('sDteMax').value=d[2];
  document.querySelectorAll('.swd').forEach(c=>c.checked=(p.days||[0,1,2,3,4]).includes(+c.value));$('sKind').value=p.kind||'max_loss';$('sSize').value=p.size||1;
  $('sScope').value=d[2]>0?'life':'entry';
- if(INFO){const h=INFO.sources.find(s=>s.kind==='hour'),m=INFO.sources.find(s=>s.kind==='minute');const w=d[2]>0?(h||m):(m||h);if(w)$('sSrc').value=w.id;src()}}
+ if(INFO){const h=INFO.sources.find(s=>s.kind==='hour'),m=INFO.sources.find(s=>s.kind==='minute');const w=d[2]>0?(h||m):(m||h);const f=p.src&&INFO.sources.find(s=>s.id===p.src);if(f||w){const c=$('sSrc').value;$('sSrc').value=(f||w).id;if(c!==$('sSrc').value){$('sFrom').value='';$('sTo').value=''}}src()}}
 function src(){const s=INFO.sources.find(x=>x.id===$('sSrc').value);if(!s)return;
- $('sSrcNote').textContent=`${s.days} days, ${s.first} to ${s.last}. `+(s.kind==='hour'?'Built from trades, not quotes: prices come from a smile fitted each hour, and spreads are the ones measured in 2026. Rules are checked once an hour. Checked against real quotes in 2026: weekly trades match closely; same-day trades look about 0.3 points a day too good, and same-day stops and take-profits are not reliable here, so use the 1-minute data for those.':'Real bid and ask every minute.');
+ $('sSrcNote').textContent=`${s.days} days, ${s.first} to ${s.last}. `+(s.kind==='hour'?'Built from trades, not quotes: prices come from a smile fitted each hour, and spreads are the ones quoted that year (2024 and 2025 use the 2026 ones). Rules are checked once an hour. Checked against real quotes for 2013-2023 and 2026: trades held to expiry match closely; same-day stops and take-profits are not reliable here, so use the 1-minute data for those.':s.kind==='quotes'?'Real bid and ask at 10:30, 11:30, 12:30, 13:30, 14:30, 15:30 and the close. Rules are checked at those times only, so do not trust same-day stops here.'+(s.id==='quotes:SPX'?' Monthly contracts stop trading the day before and settle on the official opening value (SET).':''):'Real bid and ask every minute.');
  $('sFrom').value=$('sFrom').value||s.first;$('sTo').value=$('sTo').value||s.last}
 function spec(){return {legs:[...tb.rows].map(r=>({qty:r.querySelector('.q').value,type:r.querySelector('.t').value,by:r.querySelector('.b').value,value:r.querySelector('.v').value,ref:r.querySelector('.b').value.startsWith('offset')?r.querySelector('.r').value:null,dte:r.querySelector('.d').value})),
  dte:{target:$('sDte').value,min:$('sDteMin').value,max:$('sDteMax').value},entry:{time:$('sEntry').value,weekdays:(w=>w.length===5?[]:w)([...document.querySelectorAll('.swd:checked')].map(c=>+c.value)),max_open:$('sMax').value},

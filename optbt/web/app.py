@@ -394,7 +394,7 @@ def create_app(ws: Workspace, data=None, rv=None, st=None):
 
 
 def serve(stores: dict[str, str], runs_dir: str, reports_dir: str, host: str = "127.0.0.1", port: int = 8765,
-          data_dir: str | None = None, multi: str | None = None, rv_runs: str = "runs/rv", hourly: str | None = None, st_runs: str = "runs/st",
+          data_dir: str | None = None, multi: str | None = None, rv_runs: str = "runs/rv", hourly: str | None = None, cboe: str | None = None, st_runs: str = "runs/st",
           cost_table: str | None = None, minute: str | None = None, market: str | None = None):
     import uvicorn
 
@@ -406,7 +406,7 @@ def serve(stores: dict[str, str], runs_dir: str, reports_dir: str, host: str = "
         from optbt.web.rv_api import RVWorkspace
         rv = RVWorkspace(multi, rv_runs, cost_table or str(Path(multi) / "costs_2026.parquet"), minute, market)
     st = None
-    if minute or hourly:
+    if minute or hourly or cboe:
         from optbt.web.struct_api import StructWorkspace
-        st = StructWorkspace(st_runs, market or str(Path(minute or hourly).parent / "market"), minute, hourly)
+        st = StructWorkspace(st_runs, market or str(Path(minute or hourly or cboe).parent / "market"), minute, hourly, cboe)
     uvicorn.run(create_app(ws, dl, rv, st), host=host, port=port, log_level="warning")

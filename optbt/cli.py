@@ -146,7 +146,7 @@ def _cmd_web(a) -> int:
     for f in a.rv_plugin:
         runpy.run_path(f)
     serve(stores, a.runs, a.reports, host=a.host, port=a.port, data_dir=a.data, multi=a.multi, rv_runs=a.rv_runs,
-          cost_table=a.cost_table, minute=a.minute, market=a.market, hourly=a.hourly, st_runs=a.st_runs)
+          cost_table=a.cost_table, minute=a.minute, market=a.market, hourly=a.hourly, cboe=a.cboe, st_runs=a.st_runs)
     return 0
 
 
@@ -186,6 +186,7 @@ def main(argv=None) -> int:
                     help="python file whose strategies use @optbt.rv.strategies.register (repeatable)")
     wb.add_argument("--minute", help="folder built by tools/build_minute_day.py: enables the intraday strategies")
     wb.add_argument("--hourly", help="folder built by tools/build_hour_smiles.py: hourly history since 2013 for Intraday & weekly")
+    wb.add_argument("--cboe", help="folder built by tools/build_cboe_hours.py: real hourly bid/ask 2012-2023, SPXW and SPX, for Intraday & weekly")
     wb.add_argument("--st-runs", default="runs/st", help="where Intraday & weekly runs are kept")
     wb.add_argument("--market", help="folder with <ROOT>.csv daily closes, for intraday expiry settlement")
     wb.add_argument("--cost-table", help="half-spread table by root (default <multi>/costs_2026.parquet)")

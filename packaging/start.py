@@ -24,5 +24,5 @@ if "--no-browser" not in sys.argv:
     threading.Thread(target=lambda: (time.sleep(6), webbrowser.open(url)), daemon=True).start()
 print("Open", url, " (Ctrl+C to stop)")
 d = HERE / "data"
-sys.exit(subprocess.call([str(py), "-W", "ignore", "-m", "optbt.cli", "web", "--minute", str(d / "minute"), "--hourly", str(d / "hourly"), "--market", str(d / "market"),
+sys.exit(subprocess.call([str(py), "-W", "ignore", "-m", "optbt.cli", "web", "--minute", str(d / "minute"), "--hourly", str(d / "hourly"), "--cboe", str(d / "cboe"), "--market", str(d / "market"),
                           "--runs", str(HERE / "runs/daily"), "--st-runs", str(HERE / "runs/structures"), "--reports", str(HERE / "runs/reports"), "--port", PORT], cwd=HERE))

@@ -37,7 +37,7 @@ def clean(o):
 
 
 class StructWorkspace:
-    def __init__(self, runs_dir: str, market: str, minute: str | None = None, hourly: str | None = None, sources: dict | None = None):
+    def __init__(self, runs_dir: str, market: str, minute: str | None = None, hourly: str | None = None, cboe: str | None = None, sources: dict | None = None):
         self.runs_dir = Path(runs_dir)
         self.runs_dir.mkdir(parents=True, exist_ok=True)
         self.src = dict(sources or {})
@@ -46,6 +46,11 @@ class StructWorkspace:
             for f in sorted(Path(hourly).glob("smile_*.parquet")):
                 r = f.stem[6:]
                 self.src[f"hour:{r}"] = HourSource(hourly, r, market)
+        if cboe:
+            from optbt.structures.sources import QuoteHourSource
+            for r in ("SPXW", "SPX"):
+                if (Path(cboe) / f"{r}_fwd.parquet").exists():
+                    self.src[f"quotes:{r}"] = QuoteHourSource(cboe, r, market)
         if minute:
             from optbt.intraday.data import MinuteStore
             from optbt.structures.sources import MinuteSource
@@ -85,7 +90,7 @@ class StructWorkspace:
                     j["stage"] = "finding the calmest stretch"
                     a, b, v = calmest(s, int(req["calmest"]))
                     note = [f"calmest {int(req['calmest'])}-day stretch by intraday range: {a.date()} to {b.date()}, average range {v:.2%}. Picked with hindsight."]
-                if s.kind == "hour" and spec.dte == 0 and (spec.take_profit or spec.stop_loss or spec.touch):
+                if s.kind in ("hour", "quotes") and spec.dte == 0 and (spec.take_profit or spec.stop_loss or spec.touch):
                     note.append("Warning: same-day exits checked only once an hour. Do not trust this result; use the 1-minute data.")
                 r = E.run_structure(spec, s, a, b, nav, lambda k, n: j.update(stage=f"day {k} of {n}"))
             if r.trades.empty:
