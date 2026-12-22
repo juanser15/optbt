@@ -1,5 +1,5 @@
 """PDF: SPX condors by regime, prior-day GEX, event dates, hour, wing and tenor, 2023 to 3 Sep 2026. Reads the outputs of regime_condor_study / regime_gex_*.
-Usage: python regime_gex_report-v1.py WORKDIR OUT.pdf"""
+Usage: python regime_gex_report-v2.py WORKDIR OUT.pdf"""
 import pickle
 import sys
 
@@ -81,17 +81,22 @@ with PdfPages(OUT) as pdf:
     g.text(X0, .935, "Las señales sirven para elegir el plazo, no el tamaño", size=17.5, weight="bold", va="top")
     para(g, .899, ["Con GEX y régimen del cierre anterior, la regla que mejor funcionó en 2023 – 2026 es:",
                    "·  Risk-off: vender el condor 0DTE.", "·  Risk-on con GEX medio o alto: vender el de 2 días, que cobra también la noche.", "·  Risk-on con GEX bajo: no operar."])
-    head(g, .812, "La combinación contra vender siempre", "Entrada 14h NY, 15 delta vendida, 5 delta comprada, a mid, 1% de la cuenta en riesgo. Zonas grises: risk-off.")
-    A = {k: port(v) for k, v in rule(0.).items()}; a_ = curves(g, [X0 + .035, .50, .70, .262], {k: A[k] for k in ("Combinación", "0DTE siempre", "2 días siempre")}); a_.yaxis.set_major_locator(matplotlib.ticker.MultipleLocator(.05))
-    rows = [row(k + (" (sin GEX)" if k == "Solo régimen" else ""), dict(st(port(v), cnt(v)))) for k, v in rule(0.).items()] + [row(k + ", cruzando todo el spread", dict(st(port(v), cnt(v)))) for k, v in rule(1.).items() if k in ("Combinación", "0DTE siempre")]
-    yy = table(g, .455, COL, rows, XS, bold=(0, 4)); cut = pd.Timestamp("2025-01-01"); hs = lambda s: (es(st(s[:cut], 0)["sharpe"]), es(st(s[cut:], 0)["sharpe"]))
+    A = {k: port(v) for k, v in rule(0.).items()}; names = ("Combinación", "0DTE siempre", "2 días siempre")
+    head(g, .812, "Arriesgando 1% y 3% de la cuenta por trade", "Entrada 14h NY, 15 delta vendida, 5 delta comprada, ejecutado a mid. Zonas grises: risk-off. ")
+    lim = {f: [((1 + f * A[k]).cumprod() - 1) for k in names] for f in (1, 3)}; top = max(z.max() for z in lim[3]); bot = min(z.min() for z in lim[3])
+    for f, yb, hh_ in ((1, .625, .135), (3, .425, .165)):
+        g.text(X0, yb + hh_ + .006, f"{f}% por trade", size=9.5, weight="bold")
+        a_ = curves(g, [X0 + .035, yb, .70, hh_], {k: f * A[k] for k in names}); a_.yaxis.set_major_locator(matplotlib.ticker.MultipleLocator(.05 if f == 1 else .2))
+    n_ = {k: cnt(v) for k, v in rule(0.).items()}; rows = []
+    for f in (1, 3):
+        for k in names: rows.append(row(f"{k}, {f}%", st(f * A[k], n_[k])) + [pc((f * A[k]).min())])
+    yy = table(g, .392, COL + ["Peor día"], rows, [X0, .46, .56, .65, .76, .855, X1], bold=(0, 3)); cut = pd.Timestamp("2025-01-01"); hs = lambda s: (es(st(s[:cut], 0)["sharpe"]), es(st(s[cut:], 0)["sharpe"]))
     a, b = hs(A["Combinación"]), hs(A["0DTE siempre"])
-    yy = para(g, yy - .012, [f"Mejora en las dos mitades. Sharpe 2023–2024: {a[0]} contra {b[0]}. Sharpe 2025–2026: {a[1]} contra {b[1]}.",
-                        "Con las mismas reglas y señales corridas al azar en el tiempo, solo 1 o 2 de cada 1.000 llegan a este Sharpe.",
-                        "Eso no alcanza para darla por probada: elegí la regla después de ver estos mismos datos, entre unas 60 variantes.",
-                        "Falta verla en datos que no miré (septiembre a diciembre de 2026, reservados)."], size=9.2)
-    head(g, yy - .018, "Cuánto pesa cada señal"); 
-    para(g, yy - .042, ["El régimen aporta la mayor parte: solo con él, el Sharpe ya es 1,70. El GEX lo lleva a 1,93 sacando 179 trades.", "Las fechas de FOMC, empleo y CPI no agregan nada claro a ninguna de las dos (página 4)."], size=9.2)
+    print(rows)
+    yy = para(g, yy - .010, ["El 3% multiplica retorno, volatilidad y caída por casi 3. El Sharpe no cambia: es la misma estrategia, más grande.",
+                        f"Mejora en las dos mitades. Sharpe 2023–2024: {a[0]} contra {b[0]} de 0DTE siempre. Sharpe 2025–2026: {a[1]} contra {b[1]}.",
+                        "Con las mismas reglas y señales corridas al azar, solo 1 o 2 de cada 1.000 llegan a este Sharpe. Igual no está probada:", "elegí la regla después de ver estos mismos datos, entre unas 60 variantes. Septiembre a diciembre de 2026 sigue sin mirar.",
+                        "Sin el GEX, solo con el régimen, el Sharpe es 1,70: el GEX lo lleva a 1,93. Las fechas de eventos no agregan nada claro."], size=9)
     pdf.savefig(g)
 
     g = page(2)
@@ -104,7 +109,7 @@ with PdfPages(OUT) as pdf:
     head(g, .497, "Abrir y cerrar a distintas horas", "Condor 0DTE de 15 delta y 0,5%. Puntos básicos de la cuenta por trade, a mid. Fila: entrada. Columna: salida.")
     for i, k in enumerate(("bajo", "medio", "alto")): heat(g, [X0 + .035 + i * .272, .255, .25, .185], mat(t.g == k), f"GEX {k}", i == 0)
     para(g, .222, ["Con GEX bajo, abrir a las 11 y cerrar antes del final pierde en todas las combinaciones. Es el efecto más firme del GEX", "en 0DTE: la diferencia con GEX alto aparece por azar en menos de 1 de cada 100 pruebas para salidas a las 12, 13 y 14h.",
-                          "Con GEX alto se gana poco (0,6 a 1,1 pb por trade) y no alcanza para pagar el spread: sirve para evitar, no para operar.", "En general, casi toda la ganancia del 0DTE está en llevarlo al cierre."], size=9.2)
+                          "Con GEX alto se gana poco, entre 0,6 y 1,1 pb por trade: el GEX sirve más para saber cuándo no hacerlo.", "En general, casi toda la ganancia del 0DTE está en llevarlo al cierre."], size=9.2)
     pdf.savefig(g)
 
     g = page(3)
@@ -113,12 +118,13 @@ with PdfPages(OUT) as pdf:
     head(g, .72, "Abrir y cerrar a distintas horas", "Condor 0DTE de 15 delta y 0,5%. Puntos básicos de la cuenta por trade, a mid.")
     for i, (n, m) in enumerate((("Risk-on", ~t.off), ("Risk-off", t.off))): heat(g, [X0 + .035 + i * .39, .48, .355, .18], mat(m), n, i == 0)
     para(g, .45, ["En los dos regímenes, cerrar antes del final no deja nada. En risk-off, llevar al cierre lo abierto desde las 11h rinde", "entre 2 y 3 pb por trade; en risk-on, menos de 1. Por separado, casi ninguna de estas diferencias descarta el azar."], size=9.2)
-    head(g, .395, "Alas cortas o largas", "0DTE, entrada 14h, llevado al cierre. Sharpe a mid, y cruzando todo el spread.")
+    head(g, .395, "Alas cortas o largas", "0DTE, entrada 14h, llevado al cierre. Retorno por año y Sharpe, a mid.")
     WN = ["5 puntos", "10 puntos", "0,25%", "0,5%", "1%", "2%"]
     def shw(w, f, m): e, d, v, _ = Z[(w, f)]; r = np.zeros(N); np.add.at(r, d, np.where(o[e] == m, v, 0)); return st(pd.Series(r, days), 0)["sharpe"]
-    for j, (f, n) in enumerate(((0., "A mid"), (1., "Cruzando todo el spread"))):
-        g.text(X0 + .02 + j * .43, .332, n, size=9, weight="bold"); gbars(g, [X0 + .02 + j * .43, .185, .40, .13], WN, [[shw(w, f, False) for w in WN], [shw(w, f, True) for w in WN]], ["Risk-on", "Risk-off"])
-    para(g, .148, ["Alas cortas (5 a 10 puntos): más retorno por dólar en riesgo, pero dependen de ejecutar cerca de mid. Con todo el", "spread, 5 puntos pasa de +5,3% a −1,8% anual. En risk-off convienen alas largas, de 0,5% a 2%: aguantan mejor los costos.", "En risk-on ninguna ala rinde bien con costos."], size=9.2)
+    def cg(w, m): e, d, v, _ = Z[(w, 0.)]; z = np.zeros(N); np.add.at(z, d, np.where(o[e] == m, v, 0)); return 100 * st(pd.Series(z, days), 0)["cagr"]
+    g.text(X0 + .02, .332, "CAGR", size=9, weight="bold"); gbars(g, [X0 + .02, .185, .40, .13], WN, [[cg(w, False) for w in WN], [cg(w, True) for w in WN]], ["Risk-on", "Risk-off"], unit="%")
+    g.text(X0 + .45, .332, "Sharpe", size=9, weight="bold"); gbars(g, [X0 + .45, .185, .40, .13], WN, [[shw(w, 0., False) for w in WN], [shw(w, 0., True) for w in WN]], ["Risk-on", "Risk-off"])
+    para(g, .148, ["Con el mismo riesgo máximo, las alas cortas rinden más porque entran más contratos, y también se mueven más.", "En risk-on convienen cortas, de 5 a 10 puntos. En risk-off las largas, de 0,5% a 2%, tienen mejor Sharpe,", "pero ganan menos por cada dólar en riesgo."], size=9.2)
     pdf.savefig(g)
 
     g = page(4)
