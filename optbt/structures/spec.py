@@ -10,7 +10,7 @@ legs      list of {type C|P, qty (+buy, -sell), by, value, ref, dte}
 dte       {target, min, max} calendar days; the listed expiry nearest to target inside [min, max]
 entry     {time "10:00", weekdays [0..4] (empty = every day), max_open, min_credit points, min_credit_pct % of the wing width; 0 = off}
 filters   list of {var, op > or <, value, n}: market conditions at the previous close, all must hold (optbt/structures/market.py)
-hedge     {mode none|interval|daily|band, every minutes, time, band package delta, cost index points per unit traded}: delta hedge in the S&P future
+hedge     {mode none|interval|daily|band, every minutes, time, band package delta, cost points per unit traded (0.15 S&P, 0.01 ETF)}: delta hedge in the underlying
 exit      {mode expiry|time, time "15:50", dte (close when this many days are left), take_profit, stop_loss, touch}
           take_profit / stop_loss are multiples of the premium at entry, options only and measured mid to mid, so they fire at the same
           moment whatever fill you assume (0.5 = half the credit earned; 1.0 = lost one credit). 0 = off
@@ -42,6 +42,7 @@ FILTERS = {
     "ret": dict(label="S&P return", unit="%", n=5),
     "dd": dict(label="S&P below its 1-year high", unit="% (negative)"),
 }
+HEDGE_COST = {"SPXW": 0.15, "SPX": 0.15}      # index points per unit; anything else is an ETF: 0.01 dollars a share
 BY = ("delta", "pct", "points", "offset", "offset_pct")
 
 
@@ -189,7 +190,7 @@ class StructureSpec:
                  _num(x, "stop_loss", 0, "stop_loss", 0), bool(x.get("touch")), _num(fi, "spread_frac", 0, "spread_frac", 0, 2),
                  _num(fi, "commission", 0.65, "commission", 0), kind, _num(s, "value", 1, "size", 1e-9), ev, k.get("scope", "entry"), dates,
                  _num(e, "min_credit", 0, "min_credit", 0), mcp, tuple(rules), hm, int(_num(h, "every", 60, "hedge", 1)), hhmm(h.get("time") or "15:30"),
-                 _num(h, "band", 0.05, "hedge", 0.001), _num(h, "cost", 0.15, "hedge", 0))
+                 _num(h, "band", 0.05, "hedge", 0.001), _num(h, "cost", HEDGE_COST.get(str(d.get("root", "SPXW")).upper(), 0.01), "hedge", 0))
         if not 1 <= sp.entry_m < 390:
             raise StructureError("time", "entry must be between 09:31 and 15:59 New York")
         if mode == "time" and not 1 < sp.exit_m <= 390:

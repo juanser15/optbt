@@ -504,8 +504,8 @@ async function show(id){
   <div class="sec"><h3>Delta hedge</h3>
     <div class="row"><select id="sHm"><option value="none">no hedge</option><option value="interval">every so many minutes</option><option value="daily">once a day</option><option value="band">when delta leaves a band</option></select>
       <span id="sHi"><input type="number" id="sHe" value="60" min="1" style="width:58px"> <label>minutes</label></span><span id="sHd"><input id="sHt" value="15:30" style="width:62px"></span><span id="sHb"><label>±</label><input type="number" id="sHbv" value="0.05" min="0.001" step="0.01" style="width:66px"> <label>delta</label></span></div>
-    <div class="row" id="sHcBox"><label title="paid on every unit bought or sold">Cost</label><input type="number" id="sHc" value="0.15" min="0" step="0.05" style="width:62px"><label>index points per unit</label></div>
-    <div class="desc" id="sHn">Hedged with the S&amp;P future at entry and then by the rule. Risk sizing looks at the options only.</div></div>
+    <div class="row" id="sHcBox"><label title="paid on every unit bought or sold">Cost</label><input type="number" id="sHc" value="0.15" min="0" step="0.05" style="width:62px"><label>points per unit</label></div>
+    <div class="desc" id="sHn">Hedged with the underlying (S&amp;P future or ETF shares) at entry and then by the rule. Risk sizing looks at the options only.</div></div>
   <div class="sec"><h3>Skip days</h3><div class="row" id="sEv"></div>
     <div class="row"><select id="sScope"><option value="entry">event on the entry day</option><option value="life">event any day until expiry</option></select></div>
     <input class="w" id="sDates" placeholder="Other dates to skip: 2026-03-09, 2026-04-21"></div>
@@ -532,7 +532,7 @@ async function show(id){
     <div class="muted" id="swNote" style="margin:6px 0"></div>
     <div id="swMap" class="chart"></div>
     <div style="max-height:340px;overflow:auto"><style>#swT th,#swT td{text-align:right!important;padding-left:8px;padding-right:8px}</style><table class="runs" id="swT"><thead></thead><tbody></tbody></table></div></div>
-  <div class="card" style="margin-bottom:12px"><h2>Cumulative return and drawdown</h2><div id="sEq" class="chart"></div><div id="sDd" class="chart small"></div></div>
+  <div class="card" style="margin-bottom:12px"><div class="flex"><h2 style="margin:0">Cumulative return and drawdown</h2><span class="muted" title="includes the runs ticked below, side by side">PDF report: <a class="sPdf" data-l="es" href="#">español</a> · <a class="sPdf" data-l="en" href="#">English</a></span></div><div id="sEq" class="chart"></div><div id="sDd" class="chart small"></div></div>
   <div class="card" style="margin-bottom:12px;overflow-x:auto">
     <div class="flex"><h2 style="margin:0">Worst trades</h2><span class="muted">take out the worst <input type="number" id="sDrop" value="5" min="0" style="width:58px"> and recompute</span></div>
     <table class="runs"><thead><tr><th></th><th></th><th>Trades</th><th>CAGR</th><th>Sharpe</th><th>Vol</th><th>Max DD</th><th>Skew</th><th>Win</th></tr></thead><tbody id="sEx"></tbody></table>
@@ -559,6 +559,7 @@ const P={
  '0DTE iron condor, 50 points wide':{legs:condor(.15,50)},
  'Weekly iron condor (Mon to Fri)':{legs:condor(.15,.5,'offset_pct'),dte:[4,3,5],days:[0]},
  'Monthly iron condor (SPX, morning settlement)':{legs:condor(.15,.5,'offset_pct'),dte:[30,24,38],src:'quotes:SPX'},
+ 'SPY 0DTE iron condor, 1 dollar wide':{legs:condor(.15,1),src:'minute:SPY'},
  'Weekly put spread':{legs:[L(-1,'P','delta',.2),L(1,'P','offset_pct',-.75,1)],dte:[4,3,5],days:[0]},
  'Weekly strangle':{legs:[L(-1,'P','delta',.15),L(-1,'C','delta',.15)],dte:[4,3,5],days:[0],kind:'notional',size:100},
  'Iron fly':{legs:[L(-1,'P','points',0),L(1,'P','offset_pct',-.5,1),L(-1,'C','points',0),L(1,'C','offset_pct',.5,3)]},
@@ -578,7 +579,8 @@ function put(p){tb.innerHTML='';p.legs.forEach(leg);const d=p.dte||[0,0,0];$('sD
  $('sScope').value=d[2]>0?'life':'entry';
  if(INFO){const h=INFO.sources.find(s=>s.kind==='hour'),m=INFO.sources.find(s=>s.kind==='minute');const w=d[2]>0?(h||m):(m||h);const f=p.src&&INFO.sources.find(s=>s.id===p.src);if(f||w){const c=$('sSrc').value;$('sSrc').value=(f||w).id;if(c!==$('sSrc').value){$('sFrom').value='';$('sTo').value=''}}src()}}
 function src(){const s=INFO.sources.find(x=>x.id===$('sSrc').value);if(!s)return;
- $('sSrcNote').textContent=`${s.days} days, ${s.first} to ${s.last}. `+(s.kind==='hour'?'Built from trades, not quotes: prices come from a smile fitted each hour, and spreads are the ones quoted that year (2024 and 2025 use the 2026 ones). Rules are checked once an hour. Checked against real quotes for 2013-2023 and 2026: trades held to expiry match closely; same-day stops and take-profits are not reliable here, so use the 1-minute data for those.':s.kind==='quotes'?'Real bid and ask at 10:30, 11:30, 12:30, 13:30, 14:30, 15:30 and the close. Rules are checked at those times only, so do not trust same-day stops here.'+(s.id==='quotes:SPX'?' Monthly contracts stop trading the day before and settle on the official opening value (SET).':''):'Real bid and ask every minute.');
+ $('sSrcNote').textContent=`${s.days} days, ${s.first} to ${s.last}. `+(s.kind==='hour'?'Built from trades, not quotes: prices come from a smile fitted each hour, and spreads are the ones quoted that year (2024 and 2025 use the 2026 ones). Rules are checked once an hour. Checked against real quotes for 2013-2023 and 2026: trades held to expiry match closely; same-day stops and take-profits are not reliable here, so use the 1-minute data for those.':s.kind==='quotes'?'Real bid and ask at 10:30, 11:30, 12:30, 13:30, 14:30, 15:30 and the close. Rules are checked at those times only, so do not trust same-day stops here.'+(s.id==='quotes:SPX'?' Monthly contracts stop trading the day before and settle on the official opening value (SET).':''):'Real bid and ask every minute, expiries up to a week in the packaged data.')+(s.etf?' Points are dollars a share: a 10-point S&P wing is about 1 dollar in SPY. ETF options are American and settle in shares; the test ignores early exercise and closes what expires at the official close.':'');
+ if(src.r!==s.root){src.r=s.root;$('sHc').value=s.hedge_cost}
  $('sFrom').value=$('sFrom').value||s.first;$('sTo').value=$('sTo').value||s.last}
 function spec(){return {legs:[...tb.rows].map(r=>({qty:r.querySelector('.q').value,type:r.querySelector('.t').value,by:r.querySelector('.b').value,value:r.querySelector('.v').value,ref:r.querySelector('.b').value.startsWith('offset')?r.querySelector('.r').value:null,dte:r.querySelector('.d').value})),
  dte:{target:$('sDte').value,min:$('sDteMin').value,max:$('sDteMax').value},entry:{time:$('sEntry').value,weekdays:(w=>w.length===5?[]:w)([...document.querySelectorAll('.swd:checked')].map(c=>+c.value)),max_open:$('sMax').value,min_credit:$('sMc').value,min_credit_pct:$('sMcp').value},
@@ -589,7 +591,7 @@ function spec(){return {legs:[...tb.rows].map(r=>({qty:r.querySelector('.q').val
  skip:{events:[...document.querySelectorAll('.sev:checked')].map(c=>c.value),scope:$('sScope').value,dates:$('sDates').value.split(/[\s,;]+/).filter(Boolean)}}}
 function load(q){const s=q.spec||{};tb.innerHTML='';(s.legs||[]).forEach(l=>leg({...l}));$('sSrc').value=q.source;const e=s.entry||{},x=s.exit||{},f=s.fills||{},z=s.size||{},k=s.skip||{},d=s.dte||{};
  $('sDte').value=d.target??0;$('sDteMin').value=d.min??d.target??0;$('sDteMax').value=d.max??d.target??0;$('sEntry').value=e.time||'10:00';$('sMax').value=e.max_open||1;$('sMc').value=e.min_credit||0;$('sMcp').value=e.min_credit_pct||0;$('sFl').innerHTML='';(s.filters||[]).forEach(filt);
- const h=s.hedge||{};$('sHm').value=h.mode||'none';$('sHe').value=h.every||60;$('sHt').value=h.time||'15:30';$('sHbv').value=h.band||.05;$('sHc').value=h.cost??.15;
+ const h=s.hedge||{};$('sHm').value=h.mode||'none';$('sHe').value=h.every||60;$('sHt').value=h.time||'15:30';$('sHbv').value=h.band||.05;$('sHc').value=h.cost??((INFO.sources.find(z=>z.id===q.source)||{}).hedge_cost??.15);src.r=(INFO.sources.find(z=>z.id===q.source)||{}).root;
  const w=(e.weekdays||[]).length?e.weekdays.map(Number):[0,1,2,3,4];document.querySelectorAll('.swd').forEach(c=>c.checked=w.includes(+c.value));
  $('sMode').value=x.mode||'expiry';$('sExit').value=x.time||'15:50';$('sExitDte').value=x.dte||0;$('sTp').value=x.take_profit||0;$('sSl').value=x.stop_loss||0;$('sTouch').checked=!!x.touch;
  $('sFill').value=String(+f.spread_frac||0);$('sComm').value=f.commission??.65;$('sKind').value=z.kind||'max_loss';$('sSize').value=z.value||1;document.querySelectorAll('.sev').forEach(c=>c.checked=(k.events||[]).includes(c.value));
@@ -668,7 +670,7 @@ async function init(){INFO=await (await fetch('/api/st/info')).json();if(!INFO.e
  $('sEv').innerHTML=Object.entries(INFO.events).map(([k,v])=>`<label title="${v.n} dates, ${esc(v.coverage)}"><input type="checkbox" class="sev" value="${k}"> ${({FOMC:'FOMC',jobs:'jobs report',CPI:'CPI',chair:'Fed chair'})[k]||k}</label>`).join('');
  $('sPreset').innerHTML=Object.keys(P).map(k=>`<option>${k}</option>`).join('');$('sPreset').onchange=()=>{put(P[$('sPreset').value]);$('sName').value=''};put(P[$('sPreset').value]);
  $('sFlAdd').onclick=()=>filt();$('sFlAdd').disabled=!(INFO.filters||[]).length;$('sAxAdd').onclick=()=>axis();axis({key:'short_delta'});axis({key:'stop_loss'});$('sSweep').onclick=sweep;$('swM').innerHTML=Object.entries(SM).map(([k,v])=>`<option value="${k}">${v[0]}</option>`).join('');$('swM').onchange=drawSweep;$('swPick').onchange=()=>sweeps($('swPick').value);
- $('sHm').onchange=$('sMode').onchange=$('sPer').onchange=vis;vis();$('sAdd').onclick=()=>leg(L(1,'P','delta',.1));$('sRun').onclick=run;$('sDrop').onchange=()=>{if(CUR)open(CUR.id)};
+ $('sHm').onchange=$('sMode').onchange=$('sPer').onchange=vis;vis();$('sAdd').onclick=()=>leg(L(1,'P','delta',.1));$('sRun').onclick=run;document.querySelectorAll('.sPdf').forEach(a=>a.onclick=e=>{e.preventDefault();if(CUR)window.location=`/api/st/runs/${CUR.id}/report.pdf?lang=${a.dataset.l}&compare=${Object.keys(OV).filter(k=>k!==CUR.id).join(',')}`});$('sDrop').onchange=()=>{if(CUR)open(CUR.id)};
  await sweeps();await runs();if(RUNS.length)open(RUNS[0].id,true)}
 let sub='daily',on=false;
 function pane(p){sub=p;$('gD').classList.toggle('primary',p==='daily');$('gI').classList.toggle('primary',p!=='daily');$('paneSys').style.display=p==='daily'?'':'none';$('paneST').style.display=p==='daily'?'none':'';if(p!=='daily'&&!on){on=true;init()}window.dispatchEvent(new Event('resize'))}

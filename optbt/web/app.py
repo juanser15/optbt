@@ -340,6 +340,12 @@ def create_app(ws: Workspace, data=None, rv=None, st=None):
             except KeyError:
                 raise HTTPException(status_code=404, detail="not found") from None
 
+        @app.get("/api/st/runs/{rid}/report.pdf")
+        def st_pdf(rid: str, lang: str = "es", compare: str = ""):
+            from fastapi.responses import Response
+            b = _known(st.pdf, rid, lang, [c for c in compare.split(",") if c])
+            return Response(b, media_type="application/pdf", headers={"Content-Disposition": f"attachment; filename={Path(rid).name}-{'reporte' if lang == 'es' else 'report'}.pdf"})
+
         @app.post("/api/st/sweep")
         def st_sweep(req: dict):
             try:

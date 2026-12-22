@@ -3,7 +3,10 @@
 Test any option structure without writing code: legs, days to expiry, entry time and weekdays, exits, event filters, fills, size, period.
 
 Data
-- **SPX 1-minute bid/ask**: 2025-12-09 onwards. Sessions from 2026-09-04 are reserved for a final check and hidden.
+- **1-minute bid/ask, SPX, SPY, QQQ, IWM**: 2025-12-09 onwards; the packaged copy holds expiries up to 7 days (`tools/pack_minutes.py`, prices unchanged,
+  quote sizes dropped). Sessions from 2026-09-04 are reserved for a final check and hidden. ETF points are dollars a share; ETF options are American and
+  settle in shares: early exercise is not modelled and what expires settles on the official close, which can sit away from the last quote on auction days
+  (SPY 2026-06-26: 0.6%). QQQ and IWM have a few days without quotes at entry.
 - **SPX hourly bid/ask, June 2012 to 2023-08-14**: Cboe snapshots at 10:30, 11:30, 12:30, 13:30, 14:30, 15:30 and 16:15 (`tools/build_cboe_hours.py`).
   Two sets: SPXW (weekly and daily expiries, settle on the close) and SPX monthlies (stop trading the day before, settle on the official opening
   value, Cboe's SET file). Expirations printed on a Saturday (before 2015) settle on the Friday. The packaged copy holds up to 45 days to expiry.
@@ -34,7 +37,7 @@ realized vol, S&P versus its average, n-day return, distance from the 1-year hig
 `market/signals/<name>.csv` with date,value; it counts from the next session, expires after 35 days, and no value means no trade.
 
 Delta hedge: trades the forward of the first expiry. Put on and taken off with the options; between, by interval, once a day, or when the package delta leaves a
-band, filled one grid step later. Delta uses each leg's own implied vol (no skew adjustment). Cost default 0.15 index points per unit.
+band, filled one grid step later. Delta uses each leg's own implied vol (no skew adjustment). Cost default 0.15 points per unit for the S&P, 0.01 for ETFs.
 
 Sweep: up to 3 settings and 200 combinations run side by side over the same days; identical to running them one by one. H1/H2 are the Sharpes of the two halves.
 
@@ -44,3 +47,5 @@ official value of that day. Two closes were corrected against Cboe: 2019-08-12 (
 Rules: strikes are chosen on the prices standing at the entry time; minute data fills one minute later. Exits are checked at mid and filled at the next
 quote. Trades held to expiry settle on the official close. Events are calendar dates known in advance (`optbt/events.py`); Fed chair dates are speeches
 from 2020 only, plus the 2026 testimony. CAGR and Sharpe use 252 days and subtract no cash rate.
+
+PDF report: `/api/st/runs/<id>/report.pdf?lang=es|en&compare=<id>,<id>`. The conclusion is written from the numbers of the run (halves, worst trades, sample size).

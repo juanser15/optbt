@@ -18,7 +18,7 @@ from optbt import events
 from optbt.structures import engine as E
 from optbt.structures import sweep as W
 from optbt.structures.market import MarketData
-from optbt.structures.spec import FILTERS, StructureError, StructureSpec
+from optbt.structures.spec import FILTERS, HEDGE_COST, StructureError, StructureSpec
 
 
 def clean(o):
@@ -67,7 +67,7 @@ class StructWorkspace:
         for k, s in self.src.items():
             d = s.days()
             if d:
-                out.append(dict(id=k, root=s.root, kind=s.kind, label=f"{'SPX' if s.root == 'SPXW' else s.root} · {s.label}", first=d[0], last=d[-1], days=len(d)))
+                out.append(dict(id=k, root=s.root, kind=s.kind, label=f"{'SPX' if s.root == 'SPXW' else s.root} · {s.label}", first=d[0], last=d[-1], days=len(d), hedge_cost=HEDGE_COST.get(s.root, 0.01), etf=s.root not in HEDGE_COST))
         return clean(dict(sources=out, events={k: dict(n=len(v), coverage=events.COVERAGE[k]) for k, v in events.EVENTS.items()},
                           filters=[dict(id=k, **(FILTERS.get(k) or dict(label=k[5:] + " (your file)", unit=""))) for k in self.market.available()],
                           axes=[dict(id=k, label=a["label"], ex=a["ex"]) for k, a in W.AXES.items()], sweep_limit=W.LIMIT))
@@ -216,6 +216,11 @@ class StructWorkspace:
                           curve=curve(r.daily.ret), curve_ex=curve(x), ex=dict(E.stats(x), **E.trade_stats(rest)), drop=drop, worst=w.to_dict("records"),
                           events=E.by_event(r.trades, "life" if float(scope or 0) > 0 else "entry"), events_scope="life" if float(scope or 0) > 0 else "entry", years=yr, why=why,
                           hist=(r.trades.ret * 100).round(4).tolist(), trades=r.trades.sort_values("entry", ascending=False).head(250).to_dict("records")))
+
+    def pdf(self, rid, lang="es", compare=()):
+        from optbt.structures.report import build
+        rs = [self.result(rid, 5)] + [self.result(c, 0) for c in compare if c != rid][:4]
+        return build(rs, lang)
 
     def csv(self, rid):
         t = pd.read_parquet(self._path(rid) / "trades.parquet")

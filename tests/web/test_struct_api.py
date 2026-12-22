@@ -59,3 +59,11 @@ def test_sweep_matches_a_single_run_and_is_kept(client):
     assert len(client.get(f"/api/st/sweeps/{s['id']}/table.csv").text.splitlines()) == 5
     assert len(client.get("/api/st/sweeps").json()) == 1 and len(client.get("/api/st/runs").json()) == 1
     r, j = _sweep(client, axes=[dict(key="wing", values="x")]); assert r.status_code == 400 and j["field"] == "sweep"
+
+
+def test_pdf_report_in_both_languages_and_with_a_comparison(client):
+    a, b = _run(client)["run_id"], _run(client)["run_id"]
+    for q in ("", "?lang=en", f"?lang=es&compare={b}"):
+        r = client.get(f"/api/st/runs/{a}/report.pdf{q}")
+        assert r.status_code == 200 and r.content[:5] == b"%PDF-" and r.content.count(b"/Type /Page ") + r.content.count(b"/Type /Page\n") == 2
+    assert client.get("/api/st/runs/nope/report.pdf").status_code == 404

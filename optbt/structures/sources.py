@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from optbt.intraday.data import MinuteStore, build_session, close_minute
+from optbt.intraday.data import MinuteStore, build_session, close_minute, read_quotes
 from optbt.intraday.engine import YEAR_MIN
 from optbt.pricing.bs import bs_greeks, bs_price, implied_vol
 
@@ -99,7 +99,7 @@ class MinuteSource:
         if c.empty:
             raise KeyError(f"{self.root} {day.date()}: no contracts for the open expiries")
         base, s = self.store.base / self.root, f"{day:%Y%m%d}"
-        q = pd.concat([pd.read_parquet(base / f"q_{s}.parquet", filters=[("cid", ">=", int(g.cid.min())), ("cid", "<=", int(g.cid.max()))])
+        q = pd.concat([read_quotes(base / f"q_{s}.parquet", g.cid.min(), g.cid.max())
                        for _, g in c.groupby("expiry")]).drop_duplicates(["cid", "m"])
         f = pd.read_parquet(base / f"f_{s}.parquet")
         dt = int(c.dte.max())

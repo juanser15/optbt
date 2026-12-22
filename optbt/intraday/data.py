@@ -68,6 +68,16 @@ def build_session(root, day, contracts, quotes, fwd, settle, max_dte=0, end=None
     return Session(root, pd.Timestamp(day), c[["expiry", "dte", "type", "strike"]], *out, age, F, FA, float(settle), end)
 
 
+def read_quotes(path, lo: int, hi: int) -> pd.DataFrame:
+    """quotes of contracts lo..hi: cid, m, bid, ask, bsz, asz; undoes tools/pack_minutes.py (sizes are not kept: no size limit on fills)"""
+    q = pd.read_parquet(path, filters=[("cid", ">=", int(lo)), ("cid", "<=", int(hi))])
+    if "dm" not in q:
+        return q
+    g = q.groupby("cid", sort=False)
+    m, b = g.dm.cumsum(), g.db.cumsum()
+    return pd.DataFrame(dict(cid=q.cid, m=m.astype("int16"), bid=(b / 100).astype("float32"), ask=((b + q.w) / 100).astype("float32"), bsz=10 ** 6, asz=10 ** 6))
+
+
 class MinuteStore:
     """Sessions under base/<ROOT>/{q,c,f}_YYYYMMDD.parquet; closes from market/<ROOT>.csv (SPX.csv for SPXW).
 
@@ -102,6 +112,6 @@ class MinuteStore:
         ids = c.cid[c.dte <= max_dte]
         if len(ids) == 0:
             raise KeyError(f"{root} {s}: no contracts with dte <= {max_dte}")
-        q = pd.read_parquet(d / f"q_{s}.parquet", filters=[("cid", ">=", int(ids.min())), ("cid", "<=", int(ids.max()))])
+        q = read_quotes(d / f"q_{s}.parquet", ids.min(), ids.max())
         return build_session(root, day, c, q, pd.read_parquet(d / f"f_{s}.parquet"), self.close(root).loc[pd.Timestamp(day)],
                              max_dte)
