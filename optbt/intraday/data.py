@@ -30,6 +30,7 @@ class Session:
     asz: np.ndarray
     age: np.ndarray           # minutes since the quote was stamped; 9999 before the first
     F: dict                   # dte -> (M + 1,) parity forward, NaN before the first
+    F_age: dict               # dte -> (M + 1,) minutes since the forward was last computed
     settle: float             # official close, known only after the session: used for expiry settlement
     end: int                  # last minute of the session
 
@@ -56,13 +57,15 @@ def build_session(root, day, contracts, quotes, fwd, settle, max_dte=0, end=None
         a[i, m] = q[col].to_numpy()
         out.append(np.where(last >= 0, np.take_along_axis(a, np.maximum(last, 0), 1), 0.0))
     age = np.where(last >= 0, np.arange(M) - last, 9999)
-    F = {}
+    F, FA = {}, {}
     for d, g in fwd[fwd.dte <= max_dte].groupby("dte"):
         s = np.full(M, np.nan)
         g = g[g.m <= end]
         s[g.m.to_numpy(int)] = g.F.to_numpy()
         F[int(d)] = pd.Series(s).ffill().to_numpy()
-    return Session(root, pd.Timestamp(day), c[["expiry", "dte", "type", "strike"]], *out, age, F, float(settle), end)
+        i_ = np.maximum.accumulate(np.where(np.isfinite(s), np.arange(M), -1))
+        FA[int(d)] = np.where(i_ >= 0, np.arange(M) - i_, 9999)
+    return Session(root, pd.Timestamp(day), c[["expiry", "dte", "type", "strike"]], *out, age, F, FA, float(settle), end)
 
 
 class MinuteStore:

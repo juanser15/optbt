@@ -38,6 +38,7 @@ class Workspace:
         self.runs_dir.mkdir(parents=True, exist_ok=True)
         self.reports_dir.mkdir(parents=True, exist_ok=True)
         self._cache: dict[tuple, tuple] = {}
+        self._mk = {}
         self._lock = threading.Lock()
 
     # ---- stores -----------------------------------------------------------------------------------------------
@@ -66,12 +67,23 @@ class Workspace:
         key = (store, clock, underlying, max_dte)
         with self._lock:
             if key not in self._cache:
+                self._cache.clear()   # one chain in memory at a time: a full history is a few GB
                 root = self.stores[store]
                 st = ChainStore(root, clock=clock, underlying=underlying, max_dte=max_dte,
                                 cache_dir=str(Path(root) / f"cache_{clock}"))
                 mk = MarketData(root, clock=clock, underlying=underlying)
                 self._cache[key] = (st, mk)
             return self._cache[key]
+
+    def _market(self, store: str, clock: str, underlying: str):
+        """closes, dividends and rates only: listing old runs must not load their option chains"""
+        from optbt.data.market import MarketData
+        if store not in self.stores:
+            raise SpecError("store", f"unknown store {store!r}; configured: {sorted(self.stores)}")
+        k = (store, clock, underlying)
+        if k not in self._mk:
+            self._mk[k] = MarketData(self.stores[store], clock=clock, underlying=underlying)
+        return self._mk[k]
 
     # ---- runs -------------------------------------------------------------------------------------------------
     def _new_dir(self, name: str) -> Path:
@@ -136,8 +148,7 @@ class Workspace:
         from optbt.metrics.standard import benchmark
         meta = json.loads((d / "meta.json").read_text())
         req = meta.get("request", {})
-        _, mk = self._load(req.get("store"), req.get("clock", "daily"), meta.get("spec", {}).get("underlying", "SPY"),
-                           None if req.get("max_dte") in (None, "") else int(req["max_dte"]))
+        mk = self._market(req.get("store"), req.get("clock", "daily"), meta.get("spec", {}).get("underlying", "SPY"))
         daily = pd.read_parquet(d / "daily.parquet")
         r = daily.ret.groupby(daily.index.normalize()).sum()
         spy, cash = benchmark(mk, r.index)

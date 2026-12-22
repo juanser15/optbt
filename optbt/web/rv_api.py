@@ -43,7 +43,7 @@ class RVWorkspace:
     def __init__(self, base: str, runs_dir: str, cost_table: str | None = None, minute: str | None = None,
                  market: str | None = None):
         from optbt.rv.store import MultiStore
-        self.store = MultiStore(base)
+        self.store = MultiStore(base, market=market)
         self.runs_dir = Path(runs_dir)
         self.runs_dir.mkdir(parents=True, exist_ok=True)
         self.cost_table = cost_table if cost_table and Path(cost_table).exists() else None

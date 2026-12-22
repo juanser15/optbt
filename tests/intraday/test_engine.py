@@ -107,3 +107,29 @@ def test_changing_the_future_never_changes_the_past():
         np.testing.assert_array_equal(ra["path"][:201], rb["path"][:201], err_msg=key)
         assert ra["n"] > 0, key
         assert not np.array_equal(ra["path"], rb["path"]), key
+
+
+def test_latency_zero_is_refused():
+    with pytest.raises(ValueError):
+        Exec(latency=0)
+
+
+def test_entry_is_hedged_at_its_own_fill_and_only_the_residual_after_flat():
+    F = np.full(20, 110.0)
+    q = [(0, m, 10.0, 10.0, 50, 50) for m in range(1, 21)]
+    r, _ = go(sess(q, F=F, settle=110.0), {4: {0: 1}}, ex=Exec(commission=0, hedge_bp=1.0), hedge_every=10)
+    # deep call bought at m=5 with its hedge (100 sh x $110 x 1bp = $1.10), both closed at flat_by=15
+    assert r["cost_h"] == pytest.approx(2 * 1.10, abs=0.02)
+    q = [(0, m, 10.0 if m < 14 else 0.0, 10.0, 50, 50) for m in range(1, 21)]   # cannot be sold at flat_by
+    G = np.r_[np.full(17, 110.0), np.full(3, 105.0)]
+    r, _ = go(sess(q, F=G, settle=105.0), {4: {0: 1}}, ex=Exec(commission=0, hedge_bp=0), hedge_every=10)
+    assert r["pnl_h"] == pytest.approx(500.0, abs=5.0)        # the stuck leg stays hedged into the drop
+
+
+def test_stale_forward_is_not_shown_to_the_strategy():
+    c = pd.DataFrame(dict(cid=[0], expiry=DAY, dte=0, type=["C"], strike=100.0))
+    q = pd.DataFrame([(0, 1, 1.0, 1.1, 5, 5)], columns=["cid", "m", "bid", "ask", "bsz", "asz"])
+    s = build_session("AAA", DAY, c, q, pd.DataFrame(dict(dte=0, m=[1, 2], F=[100.0, 101.0])), 100.0, end=20)
+    from optbt.intraday.engine import MinuteContext
+    assert MinuteContext(s, 7, 1e6, {}, {}, {}).forward() == 101.0
+    assert np.isnan(MinuteContext(s, 8, 1e6, {}, {}, {}).forward())

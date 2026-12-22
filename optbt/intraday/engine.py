@@ -31,6 +31,10 @@ class Exec:
     hedge_bp: float = 0.25
     slippage: float = 0.0     # extra $ per share paid on every option fill, on top of crossing the spread
 
+    def __post_init__(self):
+        if self.latency < 1:
+            raise ValueError("latency must be at least 1 minute: a fill on the decision's own quote looks ahead")
+
 
 class MinuteContext:
     """What the strategy may see at minute m: quotes, forwards and its own book up to m."""
@@ -49,8 +53,9 @@ class MinuteContext:
         return np.where((b > 0) & (a >= b), (b + a) / 2, np.nan)
 
     def forward(self, dte: int = 0) -> float:
+        """parity forward, NaN when it could not be computed in the last 5 minutes"""
         f = self._s.F.get(dte)
-        return float(f[self.m]) if f is not None else np.nan
+        return float(f[self.m]) if f is not None and self._s.F_age[dte][self.m] <= 5 else np.nan
 
     def forward_path(self, dte: int = 0) -> np.ndarray:
         """forwards at minutes 0..m (a copy: the future is not reachable)"""
@@ -167,8 +172,16 @@ def run_session(s: Session, strat, nav: float, ex: Exec, past: dict, notes: list
                 legs = strat.on_minute(MinuteContext(s, m, nav, pos, state, past))
                 if legs is not None:
                     orders[m + ex.latency] = {int(i): float(q) for i, q in legs.items() if abs(q) > 1e-9}
-            if he and pos and m % he == 0:
-                hedges[m + ex.latency] = -book_delta(s, m, pos)
+        # hedge for the book expected at the fill: the order going out now, else the standing target, else what is held.
+        # Every new order brings its own hedge; after flat_by only what could not be closed stays hedged.
+        t = m + ex.latency
+        if he and nav > 0 and t <= s.end and d0 is not None and s.F_age[d0][m] <= 5:
+            book = orders.get(t) if m + ex.latency < flat else pos
+            new = book is not None and m + ex.latency < flat
+            if book is None:
+                book = target if target is not None else pos
+            if (new or m == flat or m % he == 0) and (book or hs):
+                hedges[t] = -book_delta(s, m, book)
     # 5. leftovers
     for i, q in list(pos.items()):
         c = s.contracts.loc[i]

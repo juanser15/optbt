@@ -112,3 +112,20 @@ def test_tenor_costs_take_precedence_and_extend_past_the_last_bucket():
     assert c.half_spread("X", 10.0, 0.5, 7) == pytest.approx(0.1)
     assert c.half_spread("X", 10.0, -0.2, 90) == pytest.approx(0.5)
     assert c.half_spread("X", 10.0, 0.5) == pytest.approx(5.0)
+
+
+def test_held_leg_without_a_print_is_marked_and_hedged_on_the_model():
+    # deep ITM call: no bar on day 2 while spot falls 10; model mark and delta keep the book hedged
+    P = panel([30.0, 30.0, 20.0, 20.0], [130, 130, 120, 120], deltas=[1.0] * 4, drop=(2,))
+    R = run(Once(), {"AAA": P}, costs=ZERO, hedge=True)
+    d = R.daily
+    assert d.pnl_options.iloc[2] == pytest.approx(-1000, abs=15) and d.pnl_hedge.iloc[2] == pytest.approx(1000)
+    assert d["delta_net:AAA"].iloc[2] == pytest.approx(0.0, abs=1e-6)
+    assert R.summary["model_marks"] >= 1
+
+
+def test_short_stock_hedge_pays_the_dividend():
+    P = panel([30.0, 30.0, 30.0], [130, 130, 128.6], deltas=[1.0] * 3)
+    P["div"] = np.where(P.day == DAYS[2], 1.4, 0.0)
+    R = run(Once(), {"AAA": P}, costs=ZERO, hedge=True)
+    assert R.daily.pnl_hedge.iloc[2] == pytest.approx(0.0, abs=1e-6)

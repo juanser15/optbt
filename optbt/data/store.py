@@ -111,13 +111,17 @@ class ChainStore:
         self.cache_hits = 0
         self.cache_root = Path(cache_dir) / f"{self.data_version}-{CLEAN_VERSION}" if cache_dir else None
         df = self._load(part)
-        self.calendar = pd.DatetimeIndex(np.unique(df["ts"].values), name="ts")
-        self._ts_i = np.searchsorted(self.calendar.values, df["ts"].values).astype(np.int32)
-        self._exp_codes, exp_i = np.unique(df["expiry"].values, return_inverse=True)
+        ts = df.pop("ts")
+        self.calendar = pd.DatetimeIndex(np.unique(ts), name="ts")
+        self._ts_i = np.searchsorted(self.calendar.values, ts).astype(np.int32)
+        del ts
+        days, exp_i = np.unique(df.pop("exp_d"), return_inverse=True)
+        self._exp_codes = np.array([str(d) for d in days.astype("datetime64[D]")], dtype=object)  # ISO sorts as dates do
         self._exp_i = exp_i.astype(np.int32)
-        self._type = (df["type"].values == "C").astype(np.int8)  # 1 call, 0 put
+        del exp_i
+        self._type = df.pop("is_call").astype(np.int8)  # 1 call, 0 put
         for c in ("strike", "bid", "ask", "iv", "delta", "gamma", "vega", "theta"):
-            setattr(self, "_" + c, df[c].to_numpy(dtype=np.float64))
+            setattr(self, "_" + c, df.pop(c))
         self._validate()
         # per-day selection groups: rows are sorted by (ts, expiry, type, strike)
         key = (self._ts_i.astype(np.int64) * len(self._exp_codes) + self._exp_i) * 2 + self._type
@@ -130,7 +134,7 @@ class ChainStore:
         for t, e in zip(u // len(self._exp_codes), u % len(self._exp_codes)):
             self._day_exps.setdefault(int(t), []).append(str(self._exp_codes[e]))
         # per-contract rows
-        self._ck = np.lexsort((self._ts_i, self._strike, self._type, self._exp_i))
+        self._ck = np.lexsort((self._ts_i, self._strike, self._type, self._exp_i)).astype(np.int32)
         ce, ct, cs = self._exp_i[self._ck], self._type[self._ck], self._strike[self._ck]
         chg = (ce[1:] != ce[:-1]) | (ct[1:] != ct[:-1]) | (cs[1:] != cs[:-1])
         cb = np.flatnonzero(np.r_[True, chg, True])
@@ -138,16 +142,38 @@ class ChainStore:
                           for s, e in zip(cb[:-1], cb[1:])}
         self._series: dict[tuple, ContractSeries | None] = {}
 
-    def _load(self, part: Path) -> pd.DataFrame:
+    def _load(self, part: Path) -> dict[str, np.ndarray]:
+        """Columns as plain arrays, one year file at a time (expiry as days since 1970): a 14-year SPY chain loads in a
+        fraction of the memory a single sorted query over all files needs."""
         c = duckdb.connect()
         c.execute("SET enable_progress_bar=false")
+        c.execute("SET memory_limit='1500MB'")
         files = ([str(part / f"year={y}" / "part.parquet") for y in self.years] if self.years
                  else chain_files(part))
-        src = "[" + ", ".join(f"'{f}'" for f in files) + "]"
         dte = (f" AND date_diff('day', CAST(ts AS DATE), CAST(expiry AS DATE)) <= {int(self.max_dte)}"
                if self.max_dte is not None else "")
-        return c.execute(f"""SELECT ts, expiry, type, strike, bid, ask, iv, delta, gamma, vega, theta
-            FROM read_parquet({src}) WHERE ask > 0{dte} ORDER BY ts, expiry, type, strike""").df()
+        num = ("strike", "bid", "ask", "iv", "delta", "gamma", "vega", "theta")
+        cols = ", ".join(f"CAST({x} AS DOUBLE) AS {x}" for x in num)
+        parts: dict[str, list] = {}
+        for f in sorted(files, key=str):
+            r = c.execute(f"""SELECT ts, CAST(date_diff('day', DATE '1970-01-01', CAST(expiry AS DATE)) AS INTEGER) AS exp_d,
+                CAST(type = 'C' AS TINYINT) AS is_call, {cols}
+                FROM read_parquet('{f}') WHERE ask > 0{dte} ORDER BY ts, expiry, type, strike""").fetchnumpy()
+            if not len(r["ts"]):
+                continue
+            for k, v in r.items():
+                if isinstance(v, np.ma.MaskedArray):   # SQL NULL
+                    v = v.filled(np.nan) if v.dtype.kind == "f" else np.asarray(v)
+                parts.setdefault(k, []).append(v)
+        c.close()
+        if not parts:
+            raise ValueError(f"no quotes in {part}")
+        out = {}
+        for k in list(parts):
+            out[k] = np.concatenate(parts.pop(k))
+        if (np.diff(out["ts"]) < np.timedelta64(0)).any():
+            raise ValueError("year partitions overlap in time")
+        return out
 
     def _validate(self) -> None:
         bad = self._bid > self._ask

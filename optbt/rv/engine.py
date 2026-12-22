@@ -167,6 +167,24 @@ class RVResult:
     notes: list
 
 
+def _model(k: Key, day, chain: pd.DataFrame, spot: float, iv: float | None) -> tuple[float, float]:
+    """(price, delta) of contract k today from its last implied vol (else the nearest strike's of that expiry today)."""
+    from optbt.pricing.bs import bs_greeks, bs_price
+    from optbt.rv.store import trading_days
+    e = chain[chain.expiry == k[1]]
+    F = float(e.F.iloc[0]) if len(e) else spot
+    ok = e[np.isfinite(e.iv.to_numpy(float))] if len(e) else e
+    if len(ok):   # today's smile beats yesterday's level
+        iv = float(ok.iv.iloc[int((ok.strike - k[3]).abs().to_numpy().argmin())])
+    iv = 0.2 if iv is None or not np.isfinite(iv) else iv
+    T = max(int(trading_days(pd.Series([day]), pd.Series([k[1]]))[0]), 1) / 252.0
+    ty = np.array([k[2]])
+    p = float(np.atleast_1d(bs_price(np.array([F]), np.array([k[3]]), np.array([T]), np.array([iv]), 0.0, 0.0, ty))[0])
+    d = float(np.atleast_1d(bs_greeks(np.array([F]), np.array([k[3]]), np.array([T]), np.array([iv]), 0.0, 0.0, ty)["delta"])[0])
+    intr = max(spot - k[3], 0.0) if k[2] == "C" else max(k[3] - spot, 0.0)
+    return max(p, intr), d
+
+
 def run(strategy, panels: dict[str, pd.DataFrame], start=None, end=None, nav0: float = 1_000_000.0,
         costs: CostModel | None = None, hedge: bool = True) -> RVResult:
     from optbt.metrics.core import summarize
@@ -190,6 +208,8 @@ def run(strategy, panels: dict[str, pd.DataFrame], start=None, end=None, nav0: f
     stale: dict[Key, int] = {}
     hedge_sh: dict[str, float] = {r: 0.0 for r in roots}
     last_spot: dict[str, float] = {}
+    last_iv: dict[Key, float] = {}
+    n_model = 0
     target: dict[Key, float] | None = None
     target_tag: dict[Key, str] = {}
     nav = nav0
@@ -202,7 +222,16 @@ def run(strategy, panels: dict[str, pd.DataFrame], start=None, end=None, nav0: f
             if len(c):
                 px.update({(r, e, t, k): (p, dl) for r, e, t, k, p, dl in
                            zip(c.root, c.expiry, c["type"], c.strike, c.ref, c.delta)})
+                for k_, iv_ in zip(zip(c.root, c.expiry, c["type"], c.strike), c.iv):
+                    if k_ in pos and np.isfinite(iv_):
+                        last_iv[k_] = float(iv_)
         spots = {r: float(c.spot.iloc[0]) for r, c in today.items() if len(c)}
+        divs = {r: float(c["div"].iloc[0]) if "div" in c else 0.0 for r, c in today.items() if len(c)}
+        # a held contract without a price today is marked and hedged on a model: Black-76 at its last implied vol
+        model = {}
+        for k in pos:
+            if k not in px and k[0] in spots and k[1] > day:
+                model[k] = _model(k, day, today[k[0]], spots[k[0]], last_iv.get(k))
         split = {r for r, c in today.items() if len(c) and bool(c.split.iloc[0])}
         pnl_tag: dict[str, float] = {}
         opt_pnl = hedge_pnl = cost = 0.0
@@ -228,6 +257,10 @@ def run(strategy, panels: dict[str, pd.DataFrame], start=None, end=None, nav0: f
             if k in px and r not in split:
                 new = float(px[k][0])
                 stale[k] = 0
+            elif k in model and r not in split:
+                new = model[k][0]
+                stale[k] = stale.get(k, 0) + 1
+                n_model += 1
             else:
                 new = mark[k]
                 stale[k] = stale.get(k, 0) + 1
@@ -237,7 +270,7 @@ def run(strategy, panels: dict[str, pd.DataFrame], start=None, end=None, nav0: f
             mark[k] = new
         for r in roots:
             if r in spots and r in last_spot and r not in split:
-                d = hedge_sh[r] * (spots[r] - last_spot[r])
+                d = hedge_sh[r] * (spots[r] - last_spot[r] + divs[r])
                 hedge_pnl += d
                 pnl_tag[f"hedge:{r}"] = pnl_tag.get(f"hedge:{r}", 0.0) + d
             if r in split:
@@ -277,8 +310,12 @@ def run(strategy, panels: dict[str, pd.DataFrame], start=None, end=None, nav0: f
         delta_sh = {r: 0.0 for r in roots}
         vega_r = {r: 0.0 for r in roots}
         for k, q in pos.items():
-            if k in px and np.isfinite(px[k][1]):
-                delta_sh[k[0]] += q * MULT * px[k][1]
+            dl = px[k][1] if k in px else np.nan
+            if not np.isfinite(dl) and k[0] in spots:
+                m_ = model.get(k) or _model(k, day, today[k[0]], spots[k[0]], last_iv.get(k))
+                dl = m_[1]
+            if np.isfinite(dl):
+                delta_sh[k[0]] += q * MULT * dl
         for r, c in today.items():
             if len(c):
                 v = c.set_index(["expiry", "type", "strike"]).vega
@@ -324,5 +361,5 @@ def run(strategy, panels: dict[str, pd.DataFrame], start=None, end=None, nav0: f
     n = int((tr.kind == "trade").sum()) if len(tr) else 0
     s = summarize(daily.ret, pd.Series(0.0, index=daily.index), trades=n)
     s.update(nav_end=float(daily.nav.iloc[-1]), total_costs=float(daily.costs.sum()),
-             pnl_options=float(daily.pnl_options.sum()), pnl_hedge=float(daily.pnl_hedge.sum()))
+             model_marks=n_model, pnl_options=float(daily.pnl_options.sum()), pnl_hedge=float(daily.pnl_hedge.sum()))
     return RVResult(daily, tr, tags, s, notes)

@@ -1,4 +1,4 @@
-"""Size a run by account NAV: at every roll hold frac x NAV of notional, keep those contracts until the next roll.
+"""Size a run by account NAV (a "keep" is not a roll: the contracts stay as they are): at every roll hold frac x NAV of notional, keep those contracts until the next roll.
 
 The engine runs the structure per 100 shares of notional at each roll. P&L and costs are linear in contracts, so the
 dollar account is the unit run times a scale that changes only at rolls. At a roll snapshot the old book's P&L and
@@ -17,7 +17,7 @@ def nav_account(res, capital: float, frac: float = 1.0, whole: bool = False) -> 
         raise ValueError("capital and frac must be positive")
     d = res.daily
     L = res.ledger
-    rolls = set(res.events.loc[res.events.kind.isin(["roll", "keep"]), "ts"])
+    rolls = set(res.events.loc[res.events.kind == "roll", "ts"])
     op = L[(L.reason == "open") & L.ts.isin(rolls)].groupby("ts").cost.sum().reindex(d.index).fillna(0.0).to_numpy()
     h = res.extra["hedge_shares"].reindex(d.index).fillna(0.0).to_numpy()
     dh = np.diff(np.r_[0.0, h])

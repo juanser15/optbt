@@ -11,7 +11,10 @@ Conventions
 - spot: forward of the nearest gated expiry with at least 2 trading days left (a spot proxy; carry ignored, a few bp).
 - td: NYSE trading days to expiry; T = td / 252 (trading-day time). iv, delta, gamma, vega: Black-76 (BSM with S = F,
   r = q = rate). vega per 1.00 of vol, per share.
-- split: a day where |ln(spot_t / spot_t-1)| > 0.25 is flagged; the engine flattens that root there.
+- spot: the official close where <market>/<ROOT>.csv exists (SPX.csv for SPXW) and agrees with the forwards; else the proxy.
+- div: cash dividend per share going ex that day (0 without a market file): the stock hedge pays or receives it.
+- split: |ln spot move| > 0.25 AND the chain was relisted on new strikes; the engine flattens that root there. A crash is
+  not a split.
 """
 from __future__ import annotations
 
@@ -45,7 +48,8 @@ HOLIDAYS = [  # NYSE full-day closures 2013-2026
     "2025-11-27", "2025-12-25", "2026-01-01", "2026-01-19", "2026-02-16", "2026-04-03", "2026-05-25", "2026-06-19",
     "2026-07-03", "2026-09-07", "2026-11-26", "2026-12-25"]
 _HOL = np.array(HOLIDAYS, dtype="datetime64[D]")
-SPLIT_JUMP = 0.25
+SPLIT_JUMP = 0.25      # |ln spot move| that triggers the relisting check
+SPLIT_OVERLAP = 0.40   # below this share of surviving contracts the move is a split
 
 
 def trading_days(day, expiry) -> np.ndarray:
@@ -58,32 +62,47 @@ def trading_days(day, expiry) -> np.ndarray:
 
 
 def sync_itm_forward(b: pd.DataFrame, rate: float) -> pd.DataFrame:
-    """Reprice ITM rows (against F) that have a traded OTM partner at the same strike: C - P = exp(-rT) (F - K), floored
-    at intrinsic vs spot. A daily bar's ITM price can be hours stale; see optbt.data.sync. Adds `price_src`."""
+    """Every OTM row (against F) that traded prices its ITM partner at the same strike: C - P = exp(-rT) (F - K), floored at
+    intrinsic vs spot; the partner row is added when it did not trade itself (volume 0). ITM rows without a traded partner
+    keep their own trade, floored at intrinsic. A daily bar's own ITM price can be hours stale; see optbt.data.sync."""
     k = ["day", "expiry", "strike"]
     otm = np.where(b["type"] == "C", b.strike >= b.F, b.strike < b.F)
-    o = b.loc[otm, k + ["type", "ref"]].rename(columns={"ref": "_o"})
-    o["type"] = np.where(o["type"] == "C", "P", "C")
-    b = b.merge(o, on=k + ["type"], how="left", validate="one_to_one")
-    sg = np.where(b["type"] == "C", 1.0, -1.0)
-    px = b["_o"] + sg * np.exp(-rate * b.td / 252.0) * (b.F - b.strike)
-    px = np.maximum(px, sg * (b.spot - b.strike))
-    has = b["_o"].notna()
-    b["price_src"] = np.where(has, "parity", "trade")
-    b["ref"] = np.where(has, px, b.ref)
-    return b.drop(columns="_o")
+    o = b[otm].assign(price_src="trade")
+    p = o.copy()
+    p["type"] = np.where(o["type"] == "C", "P", "C")
+    sg = np.where(p["type"] == "C", 1.0, -1.0)
+    px = p.ref + sg * np.exp(-rate * p.td / 252.0) * (p.F - p.strike)
+    p["ref"] = np.maximum(np.maximum(px, sg * (p.spot - p.strike)), 0.01)
+    p["price_src"] = "parity"
+    own = b.loc[~otm, k + ["type", "volume"]]
+    p = p.drop(columns="volume").merge(own, on=k + ["type"], how="left", validate="one_to_one")
+    p["volume"] = p.volume.fillna(0).astype("int64")
+    q = b[~otm].merge(p[k + ["type"]].assign(_h=True), on=k + ["type"], how="left", validate="one_to_one")
+    q = q[q["_h"].isna()].drop(columns="_h")
+    intr = np.where(q["type"] == "C", q.spot - q.strike, q.strike - q.spot)
+    q["price_src"] = np.where(q.ref < intr, "intrinsic_floor", "trade_itm")
+    q["ref"] = np.maximum(q.ref, intr)
+    return pd.concat([o, p[o.columns], q[o.columns]], ignore_index=True)
+
+
+def is_relisting(prev: set, now: set) -> bool:
+    """A split relists the chain on new strikes: almost none of yesterday's (expiry, type, strike) trade today (0-8% on
+    2015-2024 splits). In a real crash they still do (76-97%: NFLX 2022-04-20, META 2022-10-27, IWM 2020-03-16)."""
+    return len(prev) > 0 and len(prev & now) / len(prev) < SPLIT_OVERLAP
 
 
 class MultiStore:
     """Per-root daily panels built from the monthly OPRA bars and forwards under `base` (base/month, base/prep)."""
 
-    def __init__(self, base: str, rate: float = 0.0, month_dir: str = "month2", prep_dir: str = "prep2", max_td: int = 260, max_logm: float = 0.35):
+    def __init__(self, base: str, rate: float = 0.0, month_dir: str = "month2", prep_dir: str = "prep2",
+                 market: str | None = None, max_td: int = 260, max_logm: float = 0.6):
         self.base = Path(base)
         self.rate, self.max_td, self.max_logm = float(rate), int(max_td), float(max_logm)
         self.bars = sorted(glob.glob(str(self.base / month_dir / "bars_*.parquet")))
         self.fwds = sorted(glob.glob(str(self.base / prep_dir / "fwd_*.parquet")))
         if not self.bars or not self.fwds:
             raise FileNotFoundError(f"no {month_dir}/bars_*.parquet or {prep_dir}/fwd_*.parquet under {self.base}")
+        self.market = Path(market) if market else None
         self.cache = self.base / "cache"
         self.cache.mkdir(exist_ok=True)
         self._mem: dict[tuple, pd.DataFrame] = {}
@@ -108,7 +127,7 @@ class MultiStore:
 
     def _key(self, tag: str) -> str:
         h = hashlib.sha256((tag + "|" + "|".join(Path(f).name + str(Path(f).stat().st_size) for f in
-                                                  self.bars + self.fwds) + f"|sync2|{self.rate}|{self.max_td}|{self.max_logm}").encode())
+                                                  self.bars + self.fwds) + f"|v3|{self.market}|{self.rate}|{self.max_td}|{self.max_logm}").encode())
         return h.hexdigest()[:16]
 
     # ---- panel -----------------------------------------------------------------------------------------------
@@ -134,24 +153,32 @@ class MultiStore:
         import pyarrow as pa
         import pyarrow.parquet as pq
         years = sorted({Path(f).stem.split("_")[1][:4] for f in self.bars})
-        parts, spot = [], []
+        parts, spot, keys, splits, last = [], [], ["expiry", "type", "strike"], set(), None
         for y in years:
             b = [f for f in self.bars if Path(f).stem.split("_")[1][:4] == y]
             w = [f for f in self.fwds if Path(f).stem.split("_")[1][:4] == y]
             d = self._build(root, b, w) if w else None
             if d is not None and len(d):
-                spot.append(d.groupby("day").spot.first())
+                sp = d.groupby("day").spot.first()
+                whole = sp if last is None else pd.concat([pd.Series({last[0]: last[1]}), sp])
+                key_set = lambda t: set(map(tuple, d.loc[(d.day == t) & (d.volume > 0), keys].itertuples(index=False)))
+                for t in whole.index[np.log(whole).diff().abs() > SPLIT_JUMP]:
+                    t0 = whole.index[whole.index.get_loc(t) - 1]
+                    before = last[2] if last is not None and t0 == last[0] else key_set(t0)
+                    if is_relisting({x for x in before if x[0] > t}, key_set(t)):
+                        splits.add(t)
+                last = (sp.index[-1], float(sp.iloc[-1]), key_set(sp.index[-1]))
+                spot.append(sp)
                 t = self.cache / f".{root}_{y}.parquet"
                 d.to_parquet(t, index=False)
                 parts.append(t)
         if not parts:
             raise KeyError(f"root {root!r} not in the OPRA bars")
         sp = pd.concat(spot).sort_index()
-        jump = set(sp.index[np.log(sp).diff().abs() > SPLIT_JUMP])
         tmp, wr, n = p.with_suffix(".tmp"), None, 0
         for t in parts:
             d = pd.read_parquet(t)
-            d["split"] = d.day.isin(jump)
+            d["split"] = d.day.isin(splits)
             tb = pa.Table.from_pandas(d, preserve_index=False)
             wr = wr or pq.ParquetWriter(tmp, tb.schema)
             wr.write_table(tb.cast(wr.schema))
@@ -161,6 +188,10 @@ class MultiStore:
             t.unlink()
         tmp.rename(p)
         meta.write_text(json.dumps(dict(key=key, root=root, rows=n, first=str(sp.index[0])[:10], last=str(sp.index[-1])[:10])))
+
+    def official(self, root: str) -> pd.DataFrame | None:
+        f = self.market / f"{'SPXD' if root in ('SPX', 'SPXW') else root}.csv" if self.market else None
+        return pd.read_csv(f, parse_dates=["Date"]).set_index("Date") if f is not None and f.exists() else None
 
     def _build(self, root: str, bars: list, fwds: list) -> pd.DataFrame | None:
         f = ds.field("root") == root
@@ -187,6 +218,13 @@ class MultiStore:
             b.loc[m.index, "F"] = m.F2
         b = b.merge(sp.reset_index(), on="day", how="left", validate="many_to_one")
         b = b.dropna(subset=["F", "spot"])
+        b["div"] = 0.0
+        off = self.official(root)
+        if off is not None:
+            m = b.day.map(off.Close)
+            good = (m / b.spot - 1).abs().groupby(b.day).transform("first") < 0.08   # proxy and close must agree
+            b["spot"] = np.where(m.notna() & good, m, b.spot)
+            b["div"] = b.day.map(off.Dividends).fillna(0.0)
         b["td"] = trading_days(b.day, b.expiry)
         b = b[(b.td >= 1) & (b.td <= self.max_td) & (b.ref > 0)]
         b = b[np.abs(np.log(b.strike / b.F)) <= self.max_logm].copy()
@@ -200,7 +238,7 @@ class MultiStore:
         for k in ("delta", "gamma", "vega"):
             b[k] = np.where(np.isfinite(iv), g[k], np.nan)
         b["ref"] = b.ref.astype(float)
-        for c in ("F", "spot", "T", "iv", "delta", "gamma", "vega"):
+        for c in ("F", "spot", "div", "T", "iv", "delta", "gamma", "vega"):
             b[c] = b[c].astype("float32")
         b["td"] = b.td.astype("int16")
         return b.sort_values(["day", "expiry", "type", "strike"]).reset_index(drop=True)

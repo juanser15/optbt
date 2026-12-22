@@ -44,3 +44,9 @@ def test_hedge_resize_at_a_roll_is_charged():
 def test_ruin_stops_the_account():
     f = nav_account(res([0, -200, 500, 0, 0], [0] * 5, {0: 0, 3: 0}, [100] * 5), 1000)
     assert f.attrs["exhausted"] and f.nav.iloc[1:].eq(0).all()
+
+
+def test_keep_does_not_resize():
+    r = res([0, 10, 10, 20, 30], [0] * 5, {0: 0, 3: 0}, [100, 100, 100, 50, 50])
+    r.events.loc[1, "kind"] = "keep"
+    assert nav_account(r, 1000).scale.eq(10).all()
