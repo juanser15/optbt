@@ -5,6 +5,7 @@ python -m optbt.cli web --store cboe=store --store databento=/path/to/store_data
 """
 from __future__ import annotations
 
+import os
 import json
 import re
 import threading
@@ -257,6 +258,9 @@ def create_app(ws: Workspace, data=None, rv=None, st=None):
     from fastapi.staticfiles import StaticFiles
 
     app = FastAPI(title="optbt")
+    if os.environ.get("OPTBT_PASSWORD"):
+        from optbt.web.gate import add_gate
+        add_gate(app, os.environ["OPTBT_PASSWORD"])
 
     @app.exception_handler(SpecError)
     async def _spec_err(_, e: SpecError):
