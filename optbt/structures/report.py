@@ -39,7 +39,7 @@ def describe(q, lang):
     by = dict(delta="delta", pct="% del spot" if es else "% from spot", points="puntos del spot" if es else "points from spot", offset="puntos de la pata" if es else "points from leg", offset_pct="% de la pata" if es else "% from leg")
     L = []
     for l in s.get("legs", []):
-        k = f"{n(float(l['value']) * 100)} delta" if l["by"] == "delta" else f"{n(l['value'])}{"" if by[l['by']][0] == "%" else " "}{by[l['by']]}" + (f" {l['ref']}" if l["by"].startswith("offset") else "")
+        k = f"{n(float(l['value']) * 100)} delta" if l["by"] == "delta" else f"{n(l['value'])}{'' if by[l['by']][0] == '%' else ' '}{by[l['by']]}" + (f" {l['ref']}" if l["by"].startswith("offset") else "")
         L.append(f"{num(float(l['qty']), 0, lang) if float(l['qty']) < 0 else '+' + n(l['qty'])} {'put' if l['type'] == 'P' else 'call'} {k}")
     d, e, x, f, z, h = (s.get(k) or {} for k in ("dte", "entry", "exit", "fills", "size", "hedge"))
     o = [("; ".join(L))]
