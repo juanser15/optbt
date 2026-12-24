@@ -1,0 +1,131 @@
+\documentclass[10pt]{article}
+\usepackage[a4paper,left=16mm,right=16mm,top=18mm,bottom=15mm,headsep=5mm,footskip=7mm]{geometry}
+\usepackage{fontspec,amsmath,graphicx,booktabs,xcolor,microtype,titlesec,enumitem,fancyhdr,tabularx,array}
+\usepackage{mathptmx}\setmainfont{TeX Gyre Termes}\newfontfamily\sans{TeX Gyre Heros}
+\definecolor{navy}{HTML}{12355B}\definecolor{org}{HTML}{B96A1E}\definecolor{mut}{HTML}{5D6773}\definecolor{bg}{HTML}{F1F4F8}
+\setlength{\parindent}{0pt}\setlength{\parskip}{3.6pt}\setlist{nosep,leftmargin=11pt,itemsep=1.5pt}\abovedisplayskip=3pt\belowdisplayskip=3pt\abovedisplayshortskip=2pt\belowdisplayshortskip=2pt
+\titleformat{\section}{\sans\bfseries\color{navy}\fontsize{11}{13}\selectfont}{\thesection.}{4pt}{}[\vspace{-7pt}{\color{navy}\rule{\linewidth}{.5pt}}]\titlespacing*{\section}{0pt}{5pt}{-3pt}
+\newcommand{\fcap}[1]{{\sans\fontsize{8.6}{10.5}\selectfont\bfseries\color{navy}#1\par}}\newcommand{\nt}[1]{{\sans\fontsize{7.6}{9.4}\selectfont\color{mut}#1\par}}
+\pagestyle{fancy}\fancyhf{}\renewcommand{\headrulewidth}{.4pt}\renewcommand{\headrule}{{\color{navy}\hrule height .4pt}}
+\fancyhead[L]{\sans\fontsize{8}{9}\selectfont\color{navy}\bfseries VOLATILITY RESEARCH}\fancyhead[R]{\sans\fontsize{8}{9}\selectfont\color{mut}24 de diciembre de 2026 · Uso interno}
+\fancyfoot[L]{\sans\fontsize{7.4}{9}\selectfont\color{mut}Backtest. Los resultados pasados no garantizan resultados futuros.}\fancyfoot[R]{\sans\fontsize{7.6}{9}\selectfont\color{mut}\thepage/4}
+\renewcommand{\arraystretch}{1.05}
+\emergencystretch=3em\hyphenpenalty=10000\exhyphenpenalty=10000 \begin{document}
+{\sans\bfseries\color{navy}\fontsize{19}{22}\selectfont ¿Qué condiciones sirven para decidir si abrir?\par}\vspace{1pt}
+{\sans\fontsize{10.5}{13}\selectfont\color{mut}GEX, skew, precio de la vol y flujos como filtros para vender opciones del SPX, de 0DTE a 30 días\par}\vspace{4pt}
+\colorbox{bg}{\parbox{\dimexpr\linewidth-2\fboxsep}{\vspace{2pt}
+\begin{itemize}
+\item \textbf{El GEX es el filtro más útil, pero de 1 a 14 días, no en 0DTE.} Con GEX bajo, vender a esos plazos perdió en promedio en todos los casos. Con GEX medio o alto ganó en todos.
+\item \textbf{Casi todas las condiciones avisan que el mercado se va a mover más. La opción ya lo cobra.} Por eso el skew, la pendiente y el nivel de vol predicen movimiento, pero no mejoran el resultado.
+\item \textbf{Ningún filtro nuevo mejora con claridad el Combo.} Ya usa los dos que más importan en sus plazos, HMM y GEX.
+\item \textbf{Lo más prometedor es sumar un condor a 14 días cuando el GEX no está bajo.} Sube el Sharpe del Combo de 1,93 a 2,12. En 2023, los precios reales de compra y venta coinciden con los del estudio; falta 2024 en adelante.
+\end{itemize}\vspace{2pt}}}
+
+\section{Lo que se mueve contra lo que cobra la opción}
+Una condición sirve como filtro solo si el movimiento cambia \textbf{más} que el precio de la opción. La figura compara los días en un estado contra los días en el otro.
+\vspace{3pt}
+
+\begin{minipage}{\linewidth}\parskip=3pt
+\fcap{Figura 1. Cuánto cambia el movimiento y cuánto cambia el precio, de las 11:00 al cierre}
+\includegraphics[width=\linewidth]{f1.pdf}
+\nt{Diferencia entre estados. Movimiento: valor absoluto promedio del SPX de las 11:00 al cierre. Precio: straddle 0DTE en el dinero a las 11:00. 985 ruedas, enero 2023 a 4 de diciembre 2026.}
+\end{minipage}
+\vspace{3pt}
+\begin{itemize}
+\item \textbf{GEX.} Tu hallazgo se repite acá: con GEX bajo el SPX recorre 1,40\% en el día, contra 0,78\% con GEX alto. A las 11:00 la opción cobra solo una parte de esa diferencia. A las 14:00 ya la cobra toda (57\% más de movimiento y 56\% más de precio).
+\item \textbf{Skew, pendiente corta y nivel de IV.} Anticipan bien los días movidos, y el straddle ya lo refleja casi punto por punto.
+\item \textbf{IV contra vol realizada.} Va al revés de lo esperado. Cuando la vol implícita parece cara contra la realizada, después el mercado se mueve 42\% más y la opción cobra solo 11\% más. O sea: parecía cara y no lo estaba.
+\item \textbf{Tendencia o reversión.} La dirección de la mañana no sirvió para elegir qué lado vender. Desde las 14:00, el SPX siguió para el mismo lado 51 de cada 100 veces con GEX bajo y 48 con GEX alto.
+\end{itemize}
+
+\newpage
+\section{GEX por plazo}
+\begin{minipage}{\linewidth}\parskip=3pt
+\fcap{Figura 2. Ganancia media por trade, en \% de la pérdida máxima}
+\includegraphics[width=\linewidth]{f2.pdf}
+\nt{Entrada 14:00 de Nueva York, hasta el vencimiento, a mid, \$0,65 por contrato. GEX del cierre anterior, en tercios contra las 252 ruedas previas.}
+\end{minipage}
+\vspace{4pt}
+
+En 0DTE el GEX no separa. A partir de 1 día, los dos grupos se abren, y pasa igual en el condor y en el iron fly. En el condor a 3 días, el GEX bajo perdió en los cuatro años.
+\vspace{4pt}
+
+\fcap{Tabla 1. Condor 15/5 delta: siempre contra solo con GEX medio o alto, 1\% de riesgo}
+{\sans\fontsize{8.6}{11.2}\selectfont\begin{tabularx}{\linewidth}{X*{5}{r}@{\hspace{16pt}}*{5}{r}}\toprule
+ & \multicolumn{5}{c}{Siempre} & \multicolumn{5}{c}{Sin GEX bajo}\\\cmidrule(r){2-6}\cmidrule(l){7-11}
+Plazo & Trades & CAGR & Sharpe & Vol & Max DD & Trades & CAGR & Sharpe & Vol & Max DD\\\midrule
+0DTE & 976 & 4,8\% & \textbf{1,19} & 4,0\% & −3,5\% & 670 & 3,4\% & \textbf{1,05} & 3,3\% & −2,9\%\\
+1 día & 978 & 3,1\% & \textbf{0,67} & 4,7\% & −5,5\% & 673 & 3,5\% & \textbf{0,92} & 3,8\% & −4,9\%\\
+2 días & 977 & 0,8\% & \textbf{0,29} & 2,8\% & −4,0\% & 673 & 1,4\% & \textbf{0,66} & 2,2\% & −2,9\%\\
+3 días & 950 & 0,5\% & \textbf{0,25} & 2,0\% & −3,1\% & 651 & 1,3\% & \textbf{0,87} & 1,5\% & −1,6\%\\
+7 días & 974 & 0,5\% & \textbf{0,38} & 1,4\% & −2,8\% & 673 & 0,8\% & \textbf{0,82} & 1,0\% & −1,2\%\\
+14 días & 919 & 0,6\% & \textbf{0,64} & 0,9\% & −1,8\% & 626 & 0,8\% & \textbf{1,46} & 0,5\% & −0,6\%\\
+30 días & 740 & 0,2\% & \textbf{0,36} & 0,5\% & −0,7\% & 512 & 0,2\% & \textbf{0,62} & 0,3\% & −0,5\%\\
+\bottomrule\end{tabularx}}
+\nt{Los plazos largos reparten el 1\% entre los trades abiertos a la vez, por eso su CAGR y su vol son chicos. Compará los Sharpe.}
+
+\section{Todas las condiciones, en walk-forward}
+Cada mes, la regla mira solo los trades ya cerrados y decide qué estados evitar. Después opera el mes siguiente. Resultados de 2024 a diciembre de 2026.
+\vspace{3pt}
+
+\begin{minipage}{\linewidth}\parskip=3pt
+\fcap{Figura 3. Cambio en el Sharpe del condor al usar cada condición como filtro}
+\includegraphics[width=\linewidth]{f3.pdf}
+\nt{Azul mejora, naranja empeora. “Todas juntas” suma lo que aporta cada condición. Straddle contra su historia solo se mide en 0DTE.}
+\end{minipage}
+
+\begin{itemize}
+\item \textbf{GEX, rebalanceo de LETF e iliquidez} son las únicas que mejoran a la mayoría de los plazos. No son tres señales distintas: LETF y GEX tienen una correlación de 0,64, y las tres separan mercado en máximos de mercado golpeado.
+\item \textbf{Skew.} Ayuda algo de 2 a 7 días y empeora en 0DTE. En conjunto no pasa la prueba estadística.
+\item \textbf{Flujos CTA y vol-control, DIX.} No ayudaron como filtro.
+\item \textbf{Fin de mes.} Vender 0DTE en las últimas tres ruedas del mes rindió peor. Tiene lógica, por los rebalanceos, pero son 138 días.
+\end{itemize}
+\textbf{Cuánto creerle.} Probamos 1.848 combinaciones y ninguna, tomada sola, sobrevive a la corrección por cantidad de pruebas. El GEX tiene más respaldo porque ya era una hipótesis tuya, con datos desde 2014, y se repite en casi todos los plazos.
+
+\section{¿Mejora el Combo?}
+\begin{minipage}[t]{.485\linewidth}\vspace{0pt}
+\fcap{Figura 4. Sharpe del Combo con un filtro más}
+\includegraphics[width=\linewidth]{f4.pdf}
+\nt{Walk-forward, 2024 a diciembre de 2026.}
+\end{minipage}\hfill
+\begin{minipage}[t]{.485\linewidth}\vspace{0pt}
+\fcap{Figura 5. Combo más un condor a 14 días}
+\includegraphics[width=\linewidth]{f5.pdf}
+\nt{Crecimiento de \$100, 2023 a diciembre de 2026.}
+\end{minipage}
+\vspace{4pt}
+
+\textbf{Agregar filtros, no.} Solo dos quedan por encima del Combo, por muy poco, y un filtro al azar llega a lo mismo en 10 a 14 de cada 100 casos.
+
+\textbf{Agregar un plazo, puede ser.} El condor a 14 días sin GEX bajo tiene poca correlación con el Combo (0,31). Comparado con bid y ask reales de Cboe en 128 trades de 2023, la prima coincide (12,7\% contra 12,6\% del riesgo). Desde agosto de 2023 no hay bid y ask para compararlo a ese plazo. Además, elegimos los 14 días después de ver los resultados.
+\vspace{3pt}
+
+\fcap{Tabla 2. Combo al 1\% por día, con y sin el condor a 14 días}
+{\sans\fontsize{8.8}{11.5}\selectfont\begin{tabularx}{\linewidth}{X*{5}{r}*{4}{r}}\toprule
+ & Trades & CAGR & Sharpe & Vol & Max DD & 2023 & 2024 & 2025 & 2026\\\midrule
+Combo & 785 & 5,0\% & 1,93 & 2,5\% & −2,9\% & 6,3\% & 2,7\% & 7,3\% & 3,3\%\\
+\textbf{Combo + 14 días, sin GEX bajo} & \textbf{1.411} & \textbf{6,7\%} & \textbf{2,12} & \textbf{3,1\%} & \textbf{−3,2\%} & 7,4\% & 4,2\% & 9,3\% & 5,2\%\\
+Combo + 14 días, siempre & 1.704 & 6,1\% & 1,75 & 3,5\% & −3,2\% & 7,0\% & 2,8\% & 8,5\% & 5,7\%\\\bottomrule\end{tabularx}}
+\nt{El condor a 14 días usa 0,2\% de riesgo por trade, unas 10 posiciones abiertas a la vez. 2026 llega al 4 de diciembre.}
+
+\newpage
+\section{Las condiciones}
+{\sans\fontsize{8.6}{11.4}\selectfont\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{33mm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{58mm}}\toprule
+Condición & Cómo se mide & Veredicto como filtro\\\midrule
+\textbf{GEX} & MGEX v1, percentil & \textbf{Usar} de 1 a 14 días: no vender con GEX bajo\\
+\textbf{HMM} & Tu régimen & \textbf{Ya en uso}: 0DTE en risk-off, 2 días en risk-on\\
+Rebalanceo de LETF & Dólares por cada 1\% del mercado, percentil & Repite al GEX\\
+Iliquidez & Amihud, percentil & Ayuda a 2 y 3 días; seguir mirando\\
+Fin de mes & Últimas tres ruedas & Posible para 0DTE; pocos casos\\
+IV contra realizada & IV a 7 días sobre vol realizada de 10, percentil & Cambia el precio relativo, no mejora el resultado de las 14:00\\
+Skew & IV put 25 delta menos call 25 delta, sobre la IV ATM, a 30 días, percentil & Predice movimiento, ya está en el precio\\
+Pendiente corta & IV a 7 días sobre IV a 30, percentil & Igual que el skew\\
+Nivel de IV & IV ATM a 30 días, percentil & Igual que el skew\\
+Straddle contra su historia & Precio a esa hora sobre lo que se movió en las últimas 20 ruedas, percentil & No\\
+Movimiento de la mañana & Desde la apertura, contra lo que esperaba el VIX & No\\
+Vol-control, CTA, DIX & Archivos de Flowcast & No\\\bottomrule\end{tabularx}}
+\nt{Percentiles contra las 252 ruedas previas, en tercios. Todo se conoce al cierre anterior, salvo el straddle y la mañana, que se miden al entrar.}
+
+\section{Conclusión}
+Para decidir si abrir, la condición que vale es el GEX, y vale en plazos de 1 a 14 días. En 0DTE a las 14:00 la opción ya cobra lo que el GEX anticipa. El resto describe bien cómo va a ser el día, pero no da ventaja para vender. El siguiente paso es sumar el condor a 14 días sin GEX bajo, primero en papel.
+\end{document}
