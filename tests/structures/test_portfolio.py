@@ -64,3 +64,5 @@ def test_errors(mk):
 def test_combo_legs_are_the_frozen_rule():
     a, b = [StructureSpec.from_dict(dict(d, root="SPXW")) for _, d in PF.combo_specs()]
     assert (a.dte, b.dte, a.size, b.size) == (0, 2, 1.0, .5) and a.entry_m == b.entry_m == 270 and len(b.filters) == 2
+    c = PF.combo_specs(True)[2][1]
+    assert len(PF.combo_specs()) == 2 and c["dte"]["target"] == 14 and c["size"]["value"] == .2 and [f["var"] for f in c["filters"]] == ["file:mgex-v1-percentil"]

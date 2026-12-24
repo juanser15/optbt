@@ -552,7 +552,8 @@ async function show(id){
   <h2>Portfolio with overlays</h2>
   <div class="desc">A base of two funds, switched by a signal, with your saved options runs on top. The portfolio is the margin for the options.</div>
   <div class="row"><button class="primary" id="pfCombo" style="flex:1">Load Combo Signals Condor</button></div>
-  <div class="desc">Runs both condors (0DTE in risk-off, 2-day in risk-on unless GEX is low) at 1% a day and sets them up here. Takes under a minute.</div>
+  <div class="row"><label><input type="checkbox" id="pfX14"> add the 14-day condor (no trades when GEX is low)</label></div>
+  <div class="desc">Runs both condors (0DTE in risk-off, 2-day in risk-on unless GEX is low) at 1% a day and sets them up here. Takes one or two minutes.</div>
   <div class="sec"><h3>Base</h3>
     <div class="row"><label style="width:92px">Risk asset</label><select id="pfR"></select><label>safe asset</label><select id="pfS"></select></div>
     <div class="row"><label style="width:92px">Signal</label><select id="pfV" style="flex:1;min-width:0"></select></div>
@@ -730,8 +731,8 @@ async function pinit(){if(!INFO)await init();RUNS=await J('/api/st/runs');const 
  $('pfAdd').onclick=async()=>{RUNS=await J('/api/st/runs');if(RUNS.length)ovl();else $('pfErr').textContent='No saved runs yet: make one in Intraday & weekly.'};$('pfRun').onclick=calc;$('pfM').onchange=grid;
  $('pfPin').onclick=()=>{if(!PF)return;KEEP=KEEP.filter(k=>k.label!==PF.label).concat({label:PF.label,dates:PF.dates,row:PF.rows[0]}).slice(-3);$('pfSt').textContent=`Kept: ${KEEP.map(k=>k.label).join(', ')}`};$('pfClr').onclick=()=>{KEEP=[];$('pfSt').textContent='';if(PF)drawPF()};
  $('pfCsv').onclick=e=>{e.preventDefault();if(!PF)return;const c=['date',...PF.rows.map(x=>x.name)].join(',')+'\n'+PF.dates.map((d,i)=>[d,...PF.rows.map(x=>x.eq[i])].join(',')).join('\n'),a=document.createElement('a');a.href=URL.createObjectURL(new Blob([c],{type:'text/csv'}));a.download='portfolio-cumulative-returns.csv';a.click()};
- $('pfCombo').onclick=async()=>{$('pfErr').textContent='';$('pfCombo').disabled=true;try{let id=['combo-0dte-risk-off','combo-2-day-risk-on'].map(n=>RUNS.find(r=>r.id.replace(/-v\d+$/,'')===n)?.id);
-   if(id.some(x=>!x)){let j=await J('/api/st/combo',{});while(j.status==='running'){$('pfSt').textContent='Running both condors: '+j.stage;await new Promise(z=>setTimeout(z,500));j=await J('/api/st/jobs/'+j.id)}if(j.status==='error')throw Error(j.error);id=j.run_ids;await runs()}
+ $('pfCombo').onclick=async()=>{$('pfErr').textContent='';$('pfCombo').disabled=true;try{const x14=$('pfX14').checked;let id=['combo-0dte-risk-off','combo-2-day-risk-on',...(x14?['combo-14-day-gex']:[])].map(n=>RUNS.find(r=>r.id.replace(/-v\d+$/,'')===n)?.id);
+   if(id.some(x=>!x)){let j=await J('/api/st/combo',{extra:x14});while(j.status==='running'){$('pfSt').textContent='Running the condors: '+j.stage;await new Promise(z=>setTimeout(z,500));j=await J('/api/st/jobs/'+j.id)}if(j.status==='error')throw Error(j.error);id=j.run_ids;await runs()}
    $('pfSt').textContent='';$('pfOv').innerHTML='';id.forEach(x=>ovl({run:x,mult:3}));$('pfOn').value=25;$('pfOff').value=0;$('pfV').value='file:regime';$('pfO').value='>';$('pfX').value=.5;$('pfR').value='SPY';$('pfS').value='IEF';vs();await calc()}catch(e){$('pfErr').textContent=e.message;$('pfSt').textContent=''}finally{$('pfCombo').disabled=false}}}
 let sub='daily',on=false;
 function pane(p){sub=p;for(const [b,n,m] of [['gD','daily','paneSys'],['gI','intra','paneST'],['gP','port','panePF']]){$(b).classList.toggle('primary',p===n);$(m).style.display=p===n?'':'none'}

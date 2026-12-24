@@ -369,9 +369,9 @@ def create_app(ws: Workspace, data=None, rv=None, st=None):
                 return JSONResponse(dict(error=f"no run {e}", field="overlays"), 404)
 
         @app.post("/api/st/combo")
-        def st_combo():
+        def st_combo(req: dict | None = None):
             try:
-                return st.start_combo()
+                return st.start_combo((req or {}).get("extra"))
             except StructureError as e:
                 return JSONResponse(dict(error=str(e), field=e.field), 400)
 

@@ -1,0 +1,208 @@
+\documentclass[11pt]{article}
+\usepackage[a4paper,left=16mm,right=16mm,top=18mm,bottom=15mm,headsep=5mm,footskip=7mm]{geometry}
+\usepackage{fontspec,amsmath,graphicx,booktabs,xcolor,microtype,titlesec,enumitem,fancyhdr,tabularx,array}
+\usepackage{mathptmx}\setmainfont{TeX Gyre Termes}\newfontfamily\sans{TeX Gyre Heros}
+\definecolor{navy}{HTML}{12355B}\definecolor{org}{HTML}{B96A1E}\definecolor{mut}{HTML}{5D6773}\definecolor{bg}{HTML}{F1F4F8}
+\setlength{\parindent}{0pt}\setlength{\parskip}{3.6pt}\setlist{nosep,leftmargin=11pt,itemsep=1.5pt}\abovedisplayskip=3pt\belowdisplayskip=3pt\abovedisplayshortskip=2pt\belowdisplayshortskip=2pt
+\titleformat{\section}{\sans\bfseries\color{navy}\fontsize{11}{13}\selectfont}{\thesection.}{4pt}{}[\vspace{-7pt}{\color{navy}\rule{\linewidth}{.5pt}}]\titlespacing*{\section}{0pt}{5pt}{-3pt}
+\newcommand{\fcap}[1]{{\sans\fontsize{8.6}{10.5}\selectfont\bfseries\color{navy}#1\par}}\newcommand{\nt}[1]{{\sans\fontsize{7.6}{9.4}\selectfont\color{mut}#1\par}}
+\pagestyle{fancy}\fancyhf{}\renewcommand{\headrulewidth}{.4pt}\renewcommand{\headrule}{{\color{navy}\hrule height .4pt}}
+\fancyhead[L]{\sans\fontsize{8}{9}\selectfont\color{navy}\bfseries VOLATILITY RESEARCH}\fancyhead[R]{\sans\fontsize{8}{9}\selectfont\color{mut}24 December 2026 · Internal use}
+\fancyfoot[L]{\sans\fontsize{7.4}{9}\selectfont\color{mut}Backtest. Past performance does not guarantee future results.}\fancyfoot[R]{\sans\fontsize{7.6}{9}\selectfont\color{mut}\thepage/6}
+\renewcommand{\arraystretch}{1.05}
+\emergencystretch=3em\hyphenpenalty=10000\exhyphenpenalty=10000 \usepackage{tikz}\usetikzlibrary{positioning}\setlength{\parskip}{5pt}\begin{document}
+{\sans\bfseries\color{navy}\fontsize{21}{25}\selectfont Which signals tell us when to sell SPX condors?\par}\vspace{2pt}
+{\sans\fontsize{11.5}{15}\selectfont\color{mut}We tested 14 market conditions. Two do most of the work: GEX and the HMM regime.\par}\vspace{6pt}
+\colorbox{bg}{\parbox{\dimexpr\linewidth-2\fboxsep}{\vspace{3pt}
+\begin{itemize}[itemsep=3pt]
+\item \textbf{GEX tells us when not to sell.} Skipping low-GEX days improved the 2-day and 14-day condor in all 30 strike combinations we tried.
+\item \textbf{The HMM tells us which condor to sell.} Same-day after a risk-off close, 2-day after a risk-on close.
+\item \textbf{Most other signals add little.} Several do predict bigger moves, but the option price already includes them.
+\item \textbf{Adding a 14-day condor helps.} The Combo's Sharpe goes from 1.93 to 2.12, with a similar drawdown.
+\end{itemize}\vspace{3pt}}}
+
+\section{How the signals are used}
+Both signals are read at today's close and decide tomorrow's trade. All condors are sold at 14:00 New York and held to expiry.
+\vspace{6pt}
+
+\begin{center}\begin{tikzpicture}[every node/.style={font=\sans\fontsize{9.4}{12}\selectfont,align=center},b/.style={draw=navy,line width=.7pt,rounded corners=2pt,minimum height=9.5mm,text width=33mm},g/.style={b,fill=navy,text=white},n/.style={b,draw=mut,text=mut},l/.style={font=\sans\fontsize{8.4}{10}\selectfont,text=mut,fill=white,inner sep=1.5pt},>=latex]
+\node[b] (h) {\textbf{HMM regime}\\at today's close};
+\node[g,right=26mm of h,yshift=8.5mm] (z) {\textbf{Sell 0DTE condor}};
+\node[b,right=26mm of h,yshift=-8.5mm] (x) {\textbf{GEX}\\at today's close};
+\node[g,right=26mm of x,yshift=6.5mm] (t) {\textbf{Sell 2-day condor}};
+\node[n,right=26mm of x,yshift=-6.5mm] (k) {No trade};
+\draw[->,navy] (h.east) -- node[l]{risk-off} (z.west);\draw[->,navy] (h.east) -- node[l]{risk-on} (x.west);
+\draw[->,navy] (x.east) -- node[l]{mid or high} (t.west);\draw[->,navy] (x.east) -- node[l]{low} (k.west);
+\node[b,below=17mm of h] (x2) {\textbf{GEX}\\at today's close};
+\node[g,right=26mm of x2] (f) {\textbf{Sell 14-day condor}\\(new, 0.2\% at risk each)};
+\draw[->,navy] (x2.east) -- node[l]{mid or high} (f.west);
+\end{tikzpicture}\end{center}
+\vspace{2pt}
+\nt{“Low” means GEX is in the lowest third of the past year. Condor: sell the 15-delta put and call, buy the 5-delta put and call.}
+\vspace{4pt}
+
+\fcap{Table 1. Result, with 1\% of the account at risk per day in the Combo}
+{\sans\fontsize{9.4}{12.6}\selectfont\begin{tabularx}{\linewidth}{X*{5}{r}*{4}{r}}\toprule
+ & Trades & CAGR & Sharpe & Vol & Max DD & 2023 & 2024 & 2025 & 2026\\\midrule
+Combo as it is today & 785 & 5.0\% & 1.93 & 2.5\% & −2.9\% & 6.3\% & 2.7\% & 7.3\% & 3.3\%\\
+\textbf{With the 14-day condor} & \textbf{1,411} & \textbf{6.7\%} & \textbf{2.12} & \textbf{3.1\%} & \textbf{−3.2\%} & 7.4\% & 4.2\% & 9.3\% & 5.2\%\\\bottomrule\end{tabularx}}
+\nt{3 January 2023 to 4 December 2026. Mid prices, \$0.65 commission per contract. Each 14-day condor risks 0.2\%, with up to about ten open at once.}
+
+\newpage
+\section{Why most signals do not help}
+A signal can be right about the market and still be useless for trading. What matters is whether the market moves \textbf{more than the option already charges}.
+\vspace{4pt}
+
+\fcap{Figure 1. Change in the SPX move and in the option price, from 11:00 to the close}
+\includegraphics[width=\linewidth]{f1.pdf}
+\nt{Each row compares the days in one state with the days in the other. Price: at-the-money 0DTE straddle at 11:00. 985 sessions.}
+\vspace{4pt}
+
+\textbf{How to read it.} When the two dots are close, the option price already reflects the signal. When they are far apart, there is something left to use.
+
+\begin{itemize}[itemsep=4pt]
+\item \textbf{GEX has a real gap.} After a low-GEX close, SPX moves 81\% more than after a high-GEX close, but the straddle costs only 58\% more. By 14:00 the gap is gone: 57\% more move against 56\% more price.
+\item \textbf{Skew, slope and IV level are priced in.} They flag volatile days, and the straddle already charges for them.
+\item \textbf{Vol that looks expensive often is not.} When implied vol is high against realized vol, SPX then moves 42\% more and the straddle costs only 11\% more.
+\item \textbf{Morning direction did not help.} From 14:00 to the close, SPX kept the morning's direction 51\% of the time with low GEX and 48\% with high GEX. That is close to a coin flip.
+\end{itemize}
+
+\newpage
+\section{Which signals add the most}
+Many signals overlap, so we measured what each one adds \textbf{on top of the others}. We tested every possible combination of 12 signals (4,096 of them) and took the average change in Sharpe when each signal joins.
+\vspace{4pt}
+
+\fcap{Figure 2. Average Sharpe added by each signal, January 2024 to December 2026}
+\includegraphics[width=\linewidth]{f2.pdf}
+\nt{Blue: also beat at least 29 of 30 random time shifts of the same signal. Each month uses only trades already closed. Two at-entry signals (morning move, straddle against its history) were tested apart and did not help.}
+\vspace{4pt}
+
+{\sans\fontsize{9.6}{13.4}\selectfont\begin{tabularx}{\linewidth}{l>{\raggedright\arraybackslash}p{37mm}>{\raggedright\arraybackslash}X}\toprule
+Decision & Signal & Why\\\midrule
+\textbf{Use} & \textbf{GEX} & Adds value in both groups, and in every strike grid beyond 0DTE\\
+\textbf{Use} & \textbf{HMM regime} & With GEX, lifts Sharpe from 0.66–0.87 to 1.24–1.44 at 1 to 3 days\\\midrule
+Watch & Month-end & Best for 0DTE, but only 141 days\\
+Watch & Illiquidity & Helps at 2 and 3 days; smaller gain once GEX and HMM are in (+0.10)\\
+Watch & Leveraged ETFs & +0.24 on top of GEX and HMM, but moves with GEX (correlation 0.64)\\
+Watch & Skew & +0.26 on top of both, but the middle third was the worst, with no clear reason\\\midrule
+Drop & Slope, IV level, IV / realized, CTA, vol-control, DIX & Little or no added value\\\bottomrule\end{tabularx}}
+\vspace{4pt}
+
+\textbf{Did we use the Hidden Markov Model? Yes.} Today's closing regime sets tomorrow's trade. The 0DTE condor earned 3.6\% of the amount at risk per trade after a risk-off close, against 1.2\% after a risk-on close. That gap could still be chance (p-value 0.11), and both sides are positive. So for 0DTE the HMM works better as a \textbf{switch} between condors than as a reason to stay out.
+
+\newpage
+\section{Does it survive other settings?}
+A good rule should not depend on one lucky number. We ran 63 versions of the condor, changing one group of settings at a time.
+\vspace{4pt}
+
+\fcap{Figure 3. GEX rule: average Sharpe of the 1, 2, 3, 7 and 14-day condors}
+\includegraphics[width=\linewidth]{f3.pdf}
+\nt{Orange: the setting we use. Any cut-off from one third to two thirds works, with any look-back.}
+\vspace{5pt}
+
+\fcap{Figure 4. Sharpe for 15 strike combinations, with and without the GEX rule}
+\includegraphics[width=\linewidth]{f4.pdf}
+\nt{Example: 15/5 sells 15 delta and buys 5 delta. 0DTE 10/8 is left out because the wings are too narrow to trade.}
+\vspace{4pt}
+
+\begin{itemize}[itemsep=3pt]
+\item \textbf{2 and 14 days:} skipping low GEX improved all 15 combinations at each tenor. For 0DTE at 14:00 it improved none.
+\item \textbf{HMM at 2 days:} adding risk-on improved all 15 again. At 14 days it helped in only 1 of 15, so that condor uses GEX only. For 0DTE it helped in 6 of 14, mostly with far short strikes.
+\item \textbf{Exits at 14 days:} holding to expiry gave a Sharpe of 1.48. Taking profit at 50\% gave 1.22, and closing with 7 days left gave 1.14.
+\item \textbf{Entry hour at 14 days:} 14:00 was best (1.48). The other hours gave 1.13 to 1.40.
+\item \textbf{The weak spot is the 0DTE hour.} After risk-off closes, entries at 14:00 and 15:00 gave a Sharpe of 1.42 and 1.39. Entries from 10:00 to 13:00 gave −0.34 to 0.64. The 0DTE condor only works late in the day.
+\end{itemize}
+
+\newpage
+\section{What it does to the portfolio}
+The condors sit on top of a simple base: SPY when the HMM is risk-on, Treasuries (IEF) for the rest, and only Treasuries in risk-off.
+\vspace{4pt}
+
+\fcap{Figure 5. Growth of \$100, 25\% SPY base with the Combo at size 3}
+\includegraphics[width=\linewidth]{f5.pdf}
+\vspace{4pt}
+\fcap{Table 2. Portfolios, January 2023 to 4 December 2026}
+{\sans\fontsize{9.6}{13}\selectfont\begin{tabularx}{\linewidth}{X*{5}{r}}\toprule
+ & Trades & CAGR & Sharpe & Vol & Max DD\\\midrule
+25\% SPY + Combo 3\% & 785 & 21.0\% & 1.47 & 10.3\% & −12.2\%\\
+\textbf{25\% SPY + Combo 3\% + 14-day} & \textbf{1,411} & \textbf{26.7\%} & \textbf{1.73} & \textbf{11.5\%} & \textbf{−12.5\%}\\\midrule
+50\% SPY + Combo 5\% & 785 & 36.3\% & 1.82 & 15.3\% & −17.5\%\\
+\textbf{50\% SPY + Combo 5\% + 14-day} & \textbf{1,411} & \textbf{46.9\%} & \textbf{2.02} & \textbf{17.6\%} & \textbf{−18.1\%}\\\midrule
+Passive SPY & – & 19.3\% & 0.94 & 15.4\% & −18.8\%\\\bottomrule\end{tabularx}}
+\nt{Dividends included. Sharpe over T-bills. The 14-day condor scales with the Combo: 0.6\% risk per trade at 3\%, 1\% at 5\%.}
+
+\section{How solid is each result}
+\begin{itemize}[itemsep=4pt]
+\item \textbf{Solid: skip low GEX beyond 0DTE.} It holds across tenors, strikes, hours, look-backs and cut-offs, although every test uses the same 2023--2026 data.
+\item \textbf{Promising: the 14-day condor.} We chose 14 days after seeing the results. Its prices match real bid and ask quotes in 128 trades up to August 2023. We have no quotes at that tenor after that date.
+\item \textbf{Promising: the HMM switch.} Strong for the 2-day condor (p-value 0.005), weaker for 0DTE (0.11).
+\item \textbf{Early: month-end, illiquidity, leveraged ETFs and skew.} We need more cases before using them.
+\end{itemize}
+\textbf{Conclusion.} Two signals are enough for now: the HMM picks the condor and GEX says when to stay out. The next step is to follow the 14-day condor on paper, with these rules unchanged.
+
+\newpage\fontsize{9.3}{11.6}\selectfont\setlength{\parskip}{3pt}
+\section*{Appendix. Formulas}
+\begin{minipage}[t]{.485\linewidth}\vspace{0pt}\parskip=3pt
+\fcap{A. Signals (known at the close of day $t$)}
+\textbf{Percentile and thirds.} Share of the past 252 sessions below today:
+\[ R_t(x)=\tfrac{1}{252}\textstyle\sum_{i=1}^{252}\mathbf 1\{x_{t-i}<x_t\} \]
+Low if $R<\frac13$, high if $R\ge\frac23$, mid otherwise.
+
+\textbf{GEX (MGEX).} Dollars to hedge per 1\% move, scaled by the index:
+\[ G_t=\frac{1}{S_t}\sum_i s_i\,\Gamma_i\,\mathrm{OI}_i\cdot100\,S_t^2\cdot0.01 \]
+$s_i$ is the dealer sign. Our methodology white paper is in progress.
+
+\textbf{HMM.} Input: last month's VIX minus the vol that followed.
+\[ x_t=\mathrm{VIX}_{t-21}-\mathrm{RV}^{(21)}_t \]
+\[ x_t\mid z_t=k\sim\mathcal N(\mu_k,\sigma_k^2),\;\; P(z_t=j\mid z_{t-1}=i)=a_{ij} \]
+\[ \hat z_{1:t}=\arg\max_{z}P(z_{1:t}\mid x_{1:t}),\quad\text{signal}=\hat z_t \]
+Two states, two-year window, Viterbi path.
+
+\textbf{Realized vol.} $\mathrm{RV}^{(n)}_t=100\sqrt{252}\;\mathrm{sd}(r_{t-n+1},\dots,r_t)$, with $r_t=\ln(S_t/S_{t-1})$.
+
+\textbf{Surface.} $\sigma_\tau$: at-the-money IV at $\tau$ days; $\sigma^{P},\sigma^{C}$: 25-delta put and call IV at 30 days.
+\[ \text{slope}=\frac{\sigma_7}{\sigma_{30}},\;\;\text{skew}=\frac{\sigma^{P}-\sigma^{C}}{\sigma_{30}},\;\;\text{IV/realized}=\frac{\sigma_7}{\mathrm{RV}^{(10)}} \]
+
+\textbf{Leveraged ETFs}, to trade per 1\% move ($L$: leverage):
+\[ \textstyle\sum_f L_f(L_f-1)\,\mathrm{AUM}_f\cdot0.01 \]
+\textbf{Illiquidity} (20-day average): $|r_t|\,/\,\text{dollar volume}_t$.
+
+\textbf{CTA and vol-control.} Flow $F_t=N(w_t-w_{t-1})$ from the Flowcast models. The state is $\mathrm{sign}(F_t)$ when $|F_t|/\mathrm{ADV}$ is large against its own past (trailing quantile), else 0.
+
+\textbf{Month-end.} Last three sessions. \textbf{DIX.} SqueezeMetrics series.
+
+\textbf{At entry, hour $h$} ($A_h$: straddle price). Morning move: $|S_h/S_{open}-1|\,/\,(\mathrm{VIX}/\sqrt{252})$. Straddle against history: $A_h$ over the mean $|S_{close}-S_h|$ of the past 20 sessions.
+\end{minipage}\hfill
+\begin{minipage}[t]{.485\linewidth}\vspace{0pt}\parskip=3pt
+\fcap{B. Option price and strikes}
+Forward $F$, strike $K$, IV $\sigma$, time $T$ in years, zero rate:
+\[ d_1=\frac{\ln(F/K)+\sigma^2T/2}{\sigma\sqrt T},\quad d_2=d_1-\sigma\sqrt T \]
+\[ C=F\,N(d_1)-K\,N(d_2),\;\; P=K\,N(-d_2)-F\,N(-d_1) \]
+\[ |\Delta_C|=N(d_1),\quad|\Delta_P|=N(-d_1) \]
+Strikes: the listed ones closest to 15 delta (sold) and 5 delta (bought).
+
+\fcap{C. Profit and loss of one condor}
+Credit, with put strikes $K_1<K_2$ and call strikes $K_3<K_4$:
+\[ c=P(K_2)-P(K_1)+C(K_3)-C(K_4) \]
+Cost to settle at expiry, with SPX at $S_T$:
+\[ V_T=(K_2-S_T)^+-(K_1-S_T)^++(S_T-K_3)^+-(S_T-K_4)^+ \]
+Per condor, with \$0.65 commission on each of the four legs:
+\[ \mathrm{PnL}=100\,(c-V_T)-2.60 \]
+\[ L_{\max}=100\,\big(\max(K_2-K_1,K_4-K_3)-c\big)+2.60 \]
+Size, with a share $\rho$ of the account at risk: $n=\rho\,\mathrm{NAV}/L_{\max}$.
+
+\fcap{D. Portfolio and metrics}
+Base weight $w$ in SPY, the rest in IEF; $k$ is the Combo size:
+\[ r_t=w_t\,r^{SPY}_t+(1-w_t)\,r^{IEF}_t+k\textstyle\sum_j r^{(j)}_t \]
+\[ \mathrm{CAGR}=\Big(\prod_t(1+r_t)\Big)^{252/T}\!\!-1,\;\;\mathrm{Vol}=\sqrt{252}\,\mathrm{sd}(r_t) \]
+\[ \mathrm{Sharpe}=\sqrt{252}\,\frac{\overline{r_t-r^f_t}}{\mathrm{sd}(r_t-r^f_t)},\;\;\mathrm{MaxDD}=\min_t\Big(\frac{E_t}{\max_{s\le t}E_s}-1\Big) \]
+$r^f$: T-bills for funded portfolios, zero for condors alone.
+
+\fcap{E. Tests}
+\textbf{Walk-forward.} Each month, from trades already closed: $\bar r$ is the average gain, $\bar r_s$ the average in state $s$, $n_s$ its days.
+\[ \delta_s=\frac{n_s}{n_s+60}(\bar r_s-\bar r),\quad\text{sell if }\;\bar r+\frac{1}{\sqrt m}\sum_{i=1}^{m}\delta_{s_i}>0 \]
+\textbf{Value added} (Shapley value) of signal $i$ among $M=12$, with $v(A)$ the Sharpe using the set $A$:
+\[ \phi_i=\sum_{A\not\ni i}\frac{|A|!\,(M-|A|-1)!}{M!}\,\big[v(A\cup\{i\})-v(A)\big] \]
+\textbf{Time shift.} Move the signal by a random number of days, repeat, and count how often it does as well by chance.
+\end{minipage}
+\end{document}

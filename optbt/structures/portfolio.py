@@ -13,14 +13,15 @@ from optbt.structures.engine import stats
 from optbt.structures.spec import StructureError
 
 COMBO = dict(source="hour:SPXW", start="2023-01-01", signals=("file:regime", "file:mgex-v1-percentil"),
-             runs=(("combo 0dte risk-off", 0, 0, 0, 1.0, [("file:regime", ">", .5)]), ("combo 2-day risk-on", 2, 2, 5, .5, [("file:regime", "<", .5), ("file:mgex-v1-percentil", ">", 33.34)])))
+             runs=(("combo 0dte risk-off", 0, 0, 0, 1.0, [("file:regime", ">", .5)]), ("combo 2-day risk-on", 2, 2, 5, .5, [("file:regime", "<", .5), ("file:mgex-v1-percentil", ">", 33.34)])),
+             extra=("combo 14-day gex", 14, 12, 17, .2, [("file:mgex-v1-percentil", ">", 33.34)]))      # optional third leg, 0.2% a trade, about ten open at once
 
 
-def combo_specs():
-    """the two runs of Combo Signals Condor at 1% a day: 15 delta sold, 5 bought, 14:00, held to expiry"""
+def combo_specs(extra=False):
+    """the runs of Combo Signals Condor at 1% a day: 15 delta sold, 5 bought, 14:00, held to expiry; extra adds the 14-day leg"""
     legs = [dict(type=t, qty=q, by="delta", value=v) for t in "PC" for q, v in ((-1, .15), (1, .05))]
     return [(n, dict(legs=legs, dte=dict(target=t, min=a, max=b), entry=dict(time="14:00", max_open=60), size=dict(kind="max_loss", value=z), filters=[dict(var=v, op=o, value=x) for v, o, x in f]))
-            for n, t, a, b, z, f in COMBO["runs"]]
+            for n, t, a, b, z, f in COMBO["runs"] + ((COMBO["extra"],) if extra else ())]
 
 
 class Assets:

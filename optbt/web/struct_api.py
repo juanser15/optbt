@@ -185,18 +185,18 @@ class StructWorkspace:
             raise StructureError("overlays", "the same run is there twice")
         return clean(PF.combine(self.assets, self.market, ov, dict(req.get("base") or {}), list(req.get("bench") or [])[:4], req.get("start") or None, req.get("end") or None))
 
-    def start_combo(self) -> dict:
-        """run the two legs of Combo Signals Condor and keep them as normal runs"""
+    def start_combo(self, extra=False) -> dict:
+        """run the legs of Combo Signals Condor and keep them as normal runs"""
         c = PF.COMBO
         if c["source"] not in self.src or not set(c["signals"]) <= set(self.market.available()):
             raise StructureError("combo", "it needs the hourly SPX data and the regime and MGEX files in the signals folder")
         jid = uuid.uuid4().hex[:10]
         self.jobs[jid] = dict(id=jid, status="running", stage="starting")
-        threading.Thread(target=self._combo, args=(jid, c), daemon=True).start()
+        threading.Thread(target=self._combo, args=(jid, c, bool(extra)), daemon=True).start()
         return self.jobs[jid]
 
-    def _combo(self, jid, c):
-        j, S = self.jobs[jid], PF.combo_specs()
+    def _combo(self, jid, c, extra=False):
+        j, S = self.jobs[jid], PF.combo_specs(extra)
         try:
             with self._lock:
                 src = self.src[c["source"]]
