@@ -1,0 +1,230 @@
+\documentclass[11pt]{article}
+\usepackage[a4paper,left=16mm,right=16mm,top=18mm,bottom=15mm,headsep=5mm,footskip=7mm]{geometry}
+\usepackage{fontspec,amsmath,graphicx,booktabs,xcolor,microtype,titlesec,enumitem,fancyhdr,tabularx,array}
+\usepackage{mathptmx}\setmainfont{TeX Gyre Termes}\newfontfamily\sans{TeX Gyre Heros}
+\definecolor{navy}{HTML}{12355B}\definecolor{org}{HTML}{B96A1E}\definecolor{mut}{HTML}{5D6773}\definecolor{bg}{HTML}{F1F4F8}
+\setlength{\parindent}{0pt}\setlength{\parskip}{3.6pt}\setlist{nosep,leftmargin=11pt,itemsep=1.5pt}\abovedisplayskip=3pt\belowdisplayskip=3pt\abovedisplayshortskip=2pt\belowdisplayshortskip=2pt
+\titleformat{\section}{\sans\bfseries\color{navy}\fontsize{11}{13}\selectfont}{\thesection.}{4pt}{}[\vspace{-7pt}{\color{navy}\rule{\linewidth}{.5pt}}]\titlespacing*{\section}{0pt}{5pt}{-3pt}
+\newcommand{\fcap}[1]{{\sans\fontsize{8.6}{10.5}\selectfont\bfseries\color{navy}#1\par}}\newcommand{\nt}[1]{{\sans\fontsize{7.6}{9.4}\selectfont\color{mut}#1\par}}
+\pagestyle{fancy}\fancyhf{}\renewcommand{\headrulewidth}{.4pt}\renewcommand{\headrule}{{\color{navy}\hrule height .4pt}}
+\fancyhead[L]{\sans\fontsize{8}{9}\selectfont\color{navy}\bfseries MERIDIUM RESEARCH}\fancyhead[R]{\sans\fontsize{8}{9}\selectfont\color{mut}24 December 2026 · Internal use}
+\fancyfoot[L]{\sans\fontsize{7.4}{9}\selectfont\color{mut}Backtest. Past performance does not guarantee future results.}\fancyfoot[R]{\sans\fontsize{7.6}{9}\selectfont\color{mut}\thepage/6}
+\renewcommand{\arraystretch}{1.05}
+\emergencystretch=3em\hyphenpenalty=10000\exhyphenpenalty=10000 \usepackage{tikz}\usetikzlibrary{positioning}\setlength{\parskip}{5pt}\begin{document}
+{\sans\bfseries\color{navy}\fontsize{21}{25}\selectfont Signals for selling SPX condors\par}\vspace{2pt}
+{\sans\fontsize{11.5}{15}\selectfont\color{mut}We tested 14 market conditions and kept three: GEX, implied over realized vol, and the HMM regime.\par}\vspace{6pt}
+\colorbox{bg}{\parbox{\dimexpr\linewidth-2\fboxsep}{\vspace{3pt}
+\begin{itemize}[itemsep=3pt]
+\item Low GEX: no 2-day or 14-day condors. Skipping those days raised the Sharpe in all 30 strike combinations.
+\item Low implied over realized (IV / realized): sell 0DTE condors. High: buy 0DTE strangles.
+\item HMM risk-off: sell the 0DTE condor. Risk-on: sell the 2-day.
+\item The bought strangle is the tail hedge. It bleeds a little on quiet days and pays on tail moves.
+\item The full book, which we call the Combo, has a Sharpe of 3.06 and a Sortino of 4.18. With only the 0DTE and 2-day condors they were 1.93 and 2.30.
+\end{itemize}\vspace{3pt}}}
+
+\section{How the signals are used}
+\textbf{Regimecast} gives the HMM regime. \textbf{Flowcast} gives GEX and IV / realized. No other Meridium app is used. We read all three at the close and trade the next day. Every position is held to expiry. Times are New York.
+\input{flow.tex}
+\nt{Low, mid and high: thirds of the past year. IV / realized: 7-day implied over 10-day realized vol. Condor: sell the 15-delta put and call, buy the 5-delta. Strangle: buy the 10-delta put and call.}
+\vspace{2pt}
+
+\fcap{Table 1. Building the Combo, one rule at a time. 1\% of the account at risk in each 0DTE and 2-day rule}
+{\sans\fontsize{8.9}{11.8}\selectfont\begin{tabularx}{\linewidth}{X*{10}{r}}\toprule
+ & Trades & CAGR & Sharpe & Sortino & Vol & Max DD & 2023 & 2024 & 2025 & 2026\\\midrule
+0DTE and 2-day condors & 785 & 5.0\% & 1.93 & 2.30 & 2.5\% & −2.9\% & 6.3\% & 2.7\% & 7.3\% & 3.3\%\\
++ 14-day condor & 1,411 & 6.7\% & 2.12 & 2.58 & 3.1\% & −3.2\% & 7.3\% & 4.2\% & 9.3\% & 5.2\%\\
++ 0DTE, low IV / realized & 2,356 & 10.2\% & 2.60 & 3.23 & 3.7\% & −3.2\% & 11.5\% & 8.0\% & 13.7\% & 6.6\%\\
++ second entry at 15:00 & 2,653 & 10.2\% & 2.80 & 3.53 & 3.5\% & −2.2\% & 11.1\% & 8.9\% & 12.1\% & 7.6\%\\
++ strangle, high IV / realized & 3,389 & 11.1\% & 3.05 & 4.12 & 3.5\% & −1.9\% & 11.2\% & 10.3\% & 14.6\% & 7.3\%\\
+\textbf{+ cap (the Combo)} & \textbf{3,389} & \textbf{10.4\%} & \textbf{3.06} & \textbf{4.18} & \textbf{3.3\%} & \textbf{−1.7\%} & 11.0\% & 9.6\% & 13.5\% & 6.7\%\\\bottomrule\end{tabularx}}
+\nt{3 January 2023 to 4 December 2026. Each 14-day condor risks 0.2\%. Strangles: 18\% of the account in notional at each hour, about 2\% a year in premium. Cap: 1.5\% at risk, not 2\%, on the 118 days when both 0DTE condor rules trade. Sortino uses downside volatility.}
+
+\newpage
+\section{Most signals are already in the price}
+Several of these signals do flag volatile days, but the straddle usually prices them in and leaves no edge. We looked for the ones where SPX moves more than the straddle charges for.
+\vspace{4pt}
+
+\fcap{Figure 1. Change in the SPX move and in the option price, from 11:00 to the close}
+\includegraphics[width=\linewidth]{f1.pdf}
+\nt{Each row compares the days in one state with the days in the other. Price: at-the-money 0DTE straddle at 11:00. 985 sessions.}
+\vspace{4pt}
+
+When the dots overlap, the signal is priced in. The gap is the edge. The HMM is not in the chart because we use it to choose the condor, not to time the 0DTE.
+
+\begin{itemize}[itemsep=3pt]
+\item IV / realized has the widest gap. When it is high, SPX moves 42\% more and the straddle costs only 11\% more. That is a day to buy, and the low days are the ones to sell.
+\item GEX also has a gap in the morning. After a low-GEX close SPX moves 81\% more than after a high one, and the straddle costs 58\% more. By 14:00 it is gone.
+\item Skew, slope and IV level are priced in.
+\end{itemize}
+\vspace{2pt}
+
+\subsection*{IV / realized: sell low, buy high}
+\fcap{Figure 2. Average result by yesterday's IV / realized}
+\includegraphics[width=\linewidth]{f6.pdf}
+\nt{Condor: 11:00, 12:00 and 13:00 entries. Strangle: 10 delta, 11:00 entry shown; the Combo also buys at 10:00. Both to 16:00.}
+\vspace{2pt}
+
+\begin{itemize}[itemsep=3pt]
+\item Low, 317 days. The market is coming out of a volatile stretch. Realized vol drops from 17.8 to 12.2 and the option price takes longer to follow, so the seller gets overpaid.
+\item High, 368 days. It sounds expensive, but realized is only 10.7 after a quiet stretch. It then goes to 14.3, and the strangle barely charged for it.
+\end{itemize}
+A handful of days make most of the hedge's gain, 9 April 2025 above all. The hedge holds without that day: Sharpe is 3.03, against 2.79 with no strangle, and Sortino 3.97 against 3.53. The worst day of the book goes from −1.6\% to −1.0\%.
+
+\newpage
+\section{Each signal, in and out of the Combo}
+We took out the three signals one at a time, then added each of the other nine. Two more, read at the entry hour, did not help either: the morning move, and the straddle against its own history.
+\vspace{4pt}
+
+\fcap{Figure 3. Sharpe of the Combo after each change, January 2023 to December 2026}
+\includegraphics[width=\linewidth]{f2.pdf}
+\nt{Dashed line: the Combo, 3.06. Out: the orders of that signal go out every day. Added: a filter on every condor sold, set each month with past data only, from 2024 on. Picking the best filter with hindsight, only leveraged ETFs help (+0.14).}
+\vspace{4pt}
+
+{\sans\fontsize{9.6}{13.4}\selectfont\begin{tabularx}{\linewidth}{l>{\raggedright\arraybackslash}p{37mm}>{\raggedright\arraybackslash}X}\toprule
+Decision & Signal & Why\\\midrule
+\textbf{Use} & \textbf{IV / realized} & Without it, Sharpe falls to 1.60. Low: sell 0DTE. High: buy the strangle\\
+\textbf{Use} & \textbf{HMM regime} & Without it, Sharpe falls to 1.96. It picks which condor to sell\\
+\textbf{Use} & \textbf{GEX} & Without it, Sharpe falls to 2.26. It says when to skip the 2-day and the 14-day\\\midrule
+Watch & Leveraged ETFs & 3.19, a small gain. 84\% of its low days are low-GEX days too\\\midrule
+Not used & The other eight & None raises the Sharpe\\\bottomrule\end{tabularx}}
+\vspace{4pt}
+
+The HMM decides which condor we sell the next day. After a risk-off close the 0DTE condor made 3.6\% of the amount at risk per trade, against 1.2\% after risk-on. After risk-on we sell the 2-day, where the regime helps in every strike combination.
+
+\subsection*{What each Meridium app adds}
+{\sans\fontsize{9.2}{12.2}\selectfont\begin{tabularx}{\linewidth}{X*{6}{r}}\toprule
+Same positions, sizes and hours & Trades & CAGR & Sharpe & Sortino & Vol & Max DD\\\midrule
+No signals: every order, every day & 8,766 & 5.9\% & 0.92 & 1.12 & 6.4\% & −6.9\%\\
+Regimecast only & 7,113 & 6.6\% & 1.25 & 1.53 & 5.2\% & −5.3\%\\
+Flowcast only & 4,932 & 9.9\% & 1.96 & 2.45 & 4.9\% & −4.1\%\\
+\textbf{Regimecast + Flowcast} & \textbf{3,389} & \textbf{10.4\%} & \textbf{3.06} & \textbf{4.18} & \textbf{3.3\%} & \textbf{−1.7\%}\\\bottomrule\end{tabularx}}
+\nt{January 2023 to 4 December 2026, size 1. GEX is MGEX, Meridium's own series. Signals taken from Meridium research files.}
+
+\newpage
+\section{Other strikes, tenors and hours}
+We changed the strikes, the tenor, the entry hour, the exit and the GEX cut-off to see if the result depended on one setting.
+\vspace{4pt}
+
+\fcap{Figure 4. GEX rule: average Sharpe of the 1, 2, 3, 7 and 14-day condors}
+\includegraphics[width=\linewidth]{f3.pdf}
+\nt{Orange: the setting we use. Every cut-off from one third to two thirds beats no filter, with every look-back.}
+\vspace{5pt}
+
+\fcap{Figure 5. Sharpe for 15 strike combinations, with and without the GEX rule}
+\includegraphics[width=\linewidth]{f4.pdf}
+\nt{Example: 15/5 sells 15 delta and buys 5 delta. 0DTE 10/8 is left out: the wings are too narrow.}
+\vspace{4pt}
+
+\begin{itemize}[itemsep=3pt]
+\item GEX: skipping low days raised the Sharpe in all 15 combinations at 2 days and all 15 at 14 days. At 14:00 it lowered the 0DTE Sharpe in all 14, so the 0DTE does not use it.
+\item HMM: selling the 2-day only in risk-on raised it in all 15 again. At 14 days it helped in one, so that condor uses GEX alone.
+\item 14-day exit: held to expiry, 1.48. Taking profit at 50\%, 1.22. Closing with 7 days left, 1.14.
+\item 14-day entry: 14:00 gave 1.48. The other hours gave 1.13 to 1.40.
+\item 0DTE after risk-off: sell late. 14:00 and 15:00 gave 1.42 and 1.39, and 10:00 to 13:00 gave −0.34 to 0.64. The exception is when IV / realized is also low. On those 118 days the 11:00, 12:00 and 13:00 condors made 3.4\% to 5.2\% of the amount at risk per trade, so we sell them too.
+\end{itemize}
+
+\newpage
+\section{Splitting the entry}
+A midday move can take out the 11:00 condor and never touch the 13:00 one. On 234 of 985 days at least one entry lost more than half its risk, and on half of those days it was only one.
+\vspace{3pt}
+
+\fcap{Table 2. Same amount at risk per day, one hour against several}
+{\sans\fontsize{9.4}{12.4}\selectfont\begin{tabularx}{\linewidth}{XXrrrr}\toprule
+0DTE condor & Entry & Sharpe & Sortino & Average of the worst 5\% & Full-loss days\\\midrule
+After risk-off & 14:00 & 1.42 & 1.66 & −70\% & 1.3\%\\
+ & \textbf{14:00 and 15:00} & \textbf{1.76} & \textbf{2.18} & \textbf{−54\%} & \textbf{0.3\%}\\\midrule
+IV / realized low & 11:00, 12:00 or 13:00 & 1.42 to 1.82 & 1.63 to 2.12 & −74\% to −79\% & 1.6\%\\
+ & \textbf{All three} & \textbf{1.84} & \textbf{2.19} & \textbf{−63\%} & \textbf{0.6\%}\\\bottomrule\end{tabularx}}
+\nt{Losses in \% of the amount at risk. Splitting only cuts the tail. With no signal, 14:00 alone (1.19) beat the five entries from 11:00 to 15:00 (0.77).}
+
+\section{On top of SPY and Treasuries}
+The base holds SPY in risk-on, with the rest in Treasuries (IEF), and only Treasuries in risk-off. The Combo goes on top.
+\vspace{2pt}
+
+\fcap{Figure 6. Growth of \$100, 25\% SPY base with the Combo at size 3}
+\includegraphics[width=\linewidth]{f5.pdf}
+\fcap{Table 3. Portfolios, January 2023 to 4 December 2026}
+{\sans\fontsize{9.4}{12.2}\selectfont\begin{tabularx}{\linewidth}{X*{7}{r}}\toprule
+ & Trades & CAGR & Sharpe & Sortino & Vol & Max DD & Worst day\\\midrule
+25\% SPY + 0DTE and 2-day, size 3 & 785 & 21.0\% & 1.47 & 1.93 & 10.3\% & −12.2\% & −4.0\%\\
+\textbf{25\% SPY + Combo, size 3} & \textbf{3,389} & \textbf{40.5\%} & \textbf{2.55} & \textbf{3.56} & \textbf{11.9\%} & \textbf{−7.1\%} & \textbf{−3.8\%}\\
+50\% SPY + 0DTE and 2-day, size 5 & 785 & 36.3\% & 1.82 & 2.28 & 15.3\% & −17.5\% & −6.6\%\\
+\textbf{50\% SPY + Combo, size 5} & \textbf{3,389} & \textbf{74.5\%} & \textbf{2.90} & \textbf{3.97} & \textbf{18.3\%} & \textbf{−9.9\%} & \textbf{−6.1\%}\\
+Passive SPY & – & 19.3\% & 0.94 & 1.38 & 15.4\% & −18.8\% & −5.9\%\\\bottomrule\end{tabularx}}
+\nt{Dividends included. Sharpe and Sortino over T-bills. Size 3 means 3\% at risk in each 0DTE and 2-day condor, and 0.6\% in each 14-day condor. At most ten 14-day condors are open at once: 6\% at size 3, 10\% at size 5.}
+
+\section{Conclusion}
+GEX is the strongest signal past 0DTE: it holds across strikes, hours and cut-offs. IV / realized adds the most to the book, because it gives a trade on both sides. The HMM picks the condor. We chose these rules on 2023 to 2026 data, so live numbers should come in lower. Next step: paper trade them exactly as written.
+
+\newpage\fontsize{9.3}{11.6}\selectfont\setlength{\parskip}{3pt}
+\section*{Appendix. Formulas}
+\begin{minipage}[t]{.485\linewidth}\vspace{0pt}\parskip=3pt
+\fcap{A. Signals (known at the close of day $t$)}
+\textbf{Percentile and thirds.} Share of the past 252 sessions below today:
+\[ R_t(x)=\tfrac{1}{252}\textstyle\sum_{i=1}^{252}\mathbf 1\{x_{t-i}<x_t\} \]
+Low if $R<\frac13$, high if $R\ge\frac23$, mid otherwise.
+
+\textbf{GEX (MGEX).} Dollars to hedge per 1\% move, scaled by the index:
+\[ G_t=\frac{1}{S_t}\sum_i s_i\,\Gamma_i\,\mathrm{OI}_i\cdot100\,S_t^2\cdot0.01 \]
+$s_i$ is the dealer sign. Our methodology white paper is in progress.
+
+\textbf{HMM.} Input: last month's VIX minus the vol that followed.
+\[ x_t=\mathrm{VIX}_{t-21}-\mathrm{RV}^{(21)}_t \]
+\[ x_t\mid z_t=k\sim\mathcal N(\mu_k,\sigma_k^2),\;\; P(z_t=j\mid z_{t-1}=i)=a_{ij} \]
+\[ \hat z_{1:t}=\arg\max_{z}P(z_{1:t}\mid x_{1:t}),\quad\text{signal}=\hat z_t \]
+Two states, Viterbi path, rolling two-year window that ends at $t$.
+
+\textbf{Realized vol.} $\mathrm{RV}^{(n)}_t=100\sqrt{252}\;\mathrm{sd}(r_{t-n+1},\dots,r_t)$, with $r_t=\ln(S_t/S_{t-1})$.
+
+\textbf{Surface.} $\sigma_\tau$: at-the-money IV at $\tau$ days; $\sigma^{P},\sigma^{C}$: 25-delta put and call IV at 30 days.
+\[ \text{slope}=\frac{\sigma_7}{\sigma_{30}},\;\;\text{skew}=\frac{\sigma^{P}-\sigma^{C}}{\sigma_{30}},\;\;\text{IV/realized}=\frac{\sigma_7}{\mathrm{RV}^{(10)}} \]
+
+\textbf{Leveraged ETFs}, to trade per 1\% move ($L$: leverage):
+\[ \textstyle\sum_f L_f(L_f-1)\,\mathrm{AUM}_f\cdot0.01 \]
+\textbf{Illiquidity} (20-day average): $|r_t|\,/\,\text{dollar volume}_t$.
+
+\textbf{CTA and vol-control.} Flow $F_t=N(w_t-w_{t-1})$ from the Flowcast models. The state is $\mathrm{sign}(F_t)$ when $|F_t|/\mathrm{ADV}$ is large against its own past (trailing quantile), else 0.
+
+\textbf{Month-end.} Last three sessions. \textbf{DIX.} SqueezeMetrics series.
+
+\textbf{At entry, hour $h$} ($A_h$: straddle price). Morning move: $|S_h/S_{open}-1|\,/\,(\mathrm{VIX}/\sqrt{252})$. Straddle against history: $A_h$ over the mean $|S_{close}-S_h|$ of the past 20 sessions.
+
+\fcap{B. Tests}
+\textbf{Signal taken out.} Its condition is always true, so its orders go out every day.
+
+\textbf{Signal added.} At the start of month $m$, with $R_z$ the past daily returns of the Combo when it sells no condor in state $z$:
+\[ z^*_m=\arg\max_{z\,\in\,\{\text{none}\}\cup\text{states}}\ \mathrm{Sharpe}\big(R_z\text{ before }m\big) \]
+During month $m$ we skip the condors on days in state $z^*_m$. The first year has no filter.
+
+\end{minipage}\hfill
+\begin{minipage}[t]{.485\linewidth}\vspace{0pt}\parskip=3pt
+\fcap{C. Option price and strikes}
+Forward $F$, strike $K$, IV $\sigma$, time $T$ in years, zero rate:
+\[ d_1=\frac{\ln(F/K)+\sigma^2T/2}{\sigma\sqrt T},\quad d_2=d_1-\sigma\sqrt T \]
+\[ C=F\,N(d_1)-K\,N(d_2),\;\; P=K\,N(-d_2)-F\,N(-d_1) \]
+\[ |\Delta_C|=N(d_1),\quad|\Delta_P|=N(-d_1) \]
+Strikes: the listed ones closest to 15 delta (sold) and 5 delta (bought).
+
+\fcap{D. Profit and loss of one condor}
+Credit, with put strikes $K_1<K_2$ and call strikes $K_3<K_4$:
+\[ c=P(K_2)-P(K_1)+C(K_3)-C(K_4) \]
+Cost to settle at expiry, with SPX at $S_T$:
+\[ V_T=(K_2-S_T)^+-(K_1-S_T)^++(S_T-K_3)^+-(S_T-K_4)^+ \]
+Per condor, after commissions:
+\[ \mathrm{PnL}=100\,(c-V_T)-2.60 \]
+\[ L_{\max}=100\,\big(\max(K_2-K_1,K_4-K_3)-c\big)+2.60 \]
+Size, with a share $\rho$ of the account at risk: $n=\rho\,\mathrm{NAV}/L_{\max}$.
+
+\textbf{Bought strangle}, strikes $K_P<K_C$, premium $p$, with $n=0.18\,\mathrm{NAV}/(100\,S)$ at each hour:
+\[ \mathrm{PnL}=100\,\big[(K_P-S_T)^++(S_T-K_C)^+-p\big]-1.30 \]
+
+\fcap{E. Portfolio and metrics}
+Base weight $w$ in SPY, the rest in IEF; $k$ is the Combo size:
+\[ r_t=w_t\,r^{SPY}_t+(1-w_t)\,r^{IEF}_t+k\textstyle\sum_j r^{(j)}_t \]
+\[ \mathrm{CAGR}=\Big(\prod_t(1+r_t)\Big)^{252/T}\!\!-1,\;\;\mathrm{Vol}=\sqrt{252}\,\mathrm{sd}(r_t) \]
+\[ \mathrm{Sharpe}=\sqrt{252}\,\frac{\overline{r_t-r^f_t}}{\mathrm{sd}(r_t-r^f_t)},\;\;\mathrm{MaxDD}=\min_t\Big(\frac{E_t}{\max_{s\le t}E_s}-1\Big) \]
+\[ \mathrm{Sortino}=\sqrt{252}\,\frac{\overline{r_t-r^f_t}}{\sqrt{\frac1T\sum_t\min(r_t-r^f_t,0)^2}} \]
+$r^f$: T-bills for funded portfolios, zero for condors alone.
+
+\end{minipage}
+\end{document}
