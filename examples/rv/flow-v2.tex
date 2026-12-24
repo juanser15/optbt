@@ -1,0 +1,17 @@
+\begin{center}\begin{tikzpicture}[every node/.style={font=\sans\fontsize{9}{11.4}\selectfont,align=center},b/.style={draw=navy,line width=.7pt,fill=white,rounded corners=2pt,minimum height=11mm,text width=35mm},c/.style={draw=mut!60,line width=.6pt,rounded corners=2pt,minimum height=7.5mm,text width=27mm},g/.style={b,fill=navy,text=white,text width=57mm,minimum height=8.6mm,align=left,inner xsep=6pt},o/.style={g,fill=org},h/.style={font=\sans\bfseries\fontsize{8.6}{10}\selectfont,text=mut},>=latex]
+\node[h] at (0,1.25) {TODAY'S CLOSE};\fill[bg,rounded corners=3pt] (-2.35,.62) rectangle (2.2,-1.52);\fill[bg,rounded corners=3pt] (-2.35,-1.72) rectangle (2.2,-5.92);\node[font=\sans\bfseries\fontsize{9.4}{11}\selectfont,text=navy,anchor=west] at (-2.2,.34) {REGIMECAST};\node[font=\sans\bfseries\fontsize{9.4}{11}\selectfont,text=navy,anchor=west] at (-2.2,-2.0) {FLOWCAST};\node[h] at (5.1,1.25) {READING};\node[h] at (11.75,1.25) {TOMORROW'S ORDERS};
+\node[b] (hm) at (0,-.75) {\textbf{HMM regime}\\risk-on or risk-off};
+\node[b] (gx) at (0,-2.95) {\textbf{GEX}\\dealer gamma};
+\node[b] (iv) at (0,-5.15) {\textbf{IV / realized}\\SPX, 7-day over 10-day};
+\node[c] (r1) at (5.1,0.2) {Risk-off};\node[c] (r2) at (5.1,-1.5) {Risk-on};
+\node[c] (g1) at (5.1,-2.95) {Mid or high};
+\node[c] (i1) at (5.1,-4.4) {Low};\node[c] (i2) at (5.1,-5.9) {High};
+\node[g] (o1) at (11.75,0.2) {\textbf{Sell 0DTE condor}\\14:00, 15:00};
+\node[g] (o2) at (11.75,-1.5) {\textbf{Sell 2-day condor}\\14:00};
+\node[g] (o3) at (11.75,-2.95) {\textbf{Sell 14-day condor}\\14:00};
+\node[g] (o4) at (11.75,-4.4) {\textbf{Sell 0DTE condor}\\11:00, 12:00, 13:00};
+\node[o] (o5) at (11.75,-5.9) {\textbf{Buy 0DTE strangle}\\10:00, 11:00};
+\draw[->,navy] (hm.east) -- (r1.west);\draw[->,navy] (hm.east) -- (r2.west);\draw[->,navy] (gx.east) -- (g1.west);\draw[->,navy] (iv.east) -- (i1.west);\draw[->,navy] (iv.east) -- (i2.west);
+\draw[->,navy] (r1.east) -- (o1.west);\draw[->,navy] (r2.east) -- (o2.west);\draw[->,navy] (g1.east) -- (o3.west);\draw[->,navy] (i1.east) -- (o4.west);\draw[->,navy] (i2.east) -- (o5.west);
+\draw[->,navy,dashed] (g1.north east) -- node[font=\sans\fontsize{7.8}{9}\selectfont,text=mut,fill=white,inner sep=1pt,pos=.42]{both needed} (o2.south west);
+\end{tikzpicture}\end{center}
