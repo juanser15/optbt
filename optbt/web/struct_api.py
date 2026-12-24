@@ -176,7 +176,7 @@ class StructWorkspace:
     # ---- portfolio: a base with runs on top ----
     def portfolio(self, req: dict) -> dict:
         ov = []
-        for o in (req.get("overlays") or [])[:8]:
+        for o in (req.get("overlays") or [])[:12]:
             d, k = self._path(o["run"]), float(o.get("mult") or 0)
             if not 0 <= k <= 20:
                 raise StructureError("overlays", "the size multiple goes from 0 to 20")
@@ -185,17 +185,33 @@ class StructWorkspace:
             raise StructureError("overlays", "the same run is there twice")
         return clean(PF.combine(self.assets, self.market, ov, dict(req.get("base") or {}), list(req.get("bench") or [])[:4], req.get("start") or None, req.get("end") or None))
 
-    def start_combo(self, extra=False, ivrv=False, split=False) -> dict:
+    def start_combo(self, extra=False, ivrv=False, split=False, hedge=False, cap=False) -> dict:
         """run the legs of Combo Signals Condor and keep them as normal runs"""
         c = PF.COMBO
         if c["source"] not in self.src or not set(c["signals"]) <= set(self.market.available()):
             raise StructureError("combo", "it needs the hourly SPX data and the regime and MGEX files in the signals folder")
-        if ivrv and c["ivrv"] not in self.market.available():
+        if (ivrv or hedge) and c["ivrv"] not in self.market.available():
             raise StructureError("combo", "the implied over realized leg needs implicita-vs-realizada-percentil.csv in the signals folder")
+        S, have = PF.combo_specs(*map(bool, (extra, ivrv, split, hedge, cap))), []
+        for n, d in S:                                                      # legs already run with these same rules are used as they are
+            have.append(next((r["id"] for r in self.list_runs() if (q := self._req(r["id"])).get("name") == n and q.get("spec") == d and q.get("start") == c["start"] and q.get("end") == str(self.src[c["source"]].days()[-1].date())), None))
+        if all(have):
+            return dict(id="", status="done", stage="done", run_ids=have)
         jid = uuid.uuid4().hex[:10]
         self.jobs[jid] = dict(id=jid, status="running", stage="starting")
-        threading.Thread(target=self._combo, args=(jid, c, PF.combo_specs(bool(extra), bool(ivrv), bool(split))), daemon=True).start()
+        threading.Thread(target=self._combo, args=(jid, c, S), daemon=True).start()
         return self.jobs[jid]
+
+    def _req(self, rid) -> dict:
+        f = self._path(rid) / "request.json"
+        return json.loads(f.read_text()) if f.exists() else {}
+
+    def plan(self, asof=None, account=1e6, size=1.0) -> dict:
+        if not {*PF.COMBO["signals"], PF.COMBO["ivrv"]} <= set(self.market.available()):
+            raise StructureError("plan", "it needs the regime, MGEX and implied over realized files in the signals folder")
+        if not (0 < account <= 1e10 and 0 < size <= 20):
+            raise StructureError("plan", "account or size out of range")
+        return clean(PF.plan(self.market, asof or None, account, size))
 
     def _combo(self, jid, c, S):
         j = self.jobs[jid]
@@ -225,6 +241,8 @@ class StructWorkspace:
             if (d / "summary.json").exists():
                 s = json.loads((d / "summary.json").read_text())
                 s.pop("notes", None)
+                if "sortino" not in s:                                      # runs saved before this number existed
+                    s["sortino"] = clean(E.sortino(pd.read_parquet(d / "daily.parquet").ret))
                 out.append(dict(id=d.name, **s))
         return sorted(out, key=lambda x: -x.get("created", 0))
 

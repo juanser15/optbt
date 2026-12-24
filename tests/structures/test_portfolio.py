@@ -73,3 +73,32 @@ def test_combo_ivrv_and_split_legs():
     assert [t.entry_m for t in T.values()] == [270, 330, 270, 270, 90, 150, 210]
     assert abs(sum(t.size for n, t in T.items() if "iv-rv" in n) - 1) < 1e-9 and sum(t.size for n, t in T.items() if "risk-off" in n) == 1.0
     assert all(d["filters"] == [dict(var="file:implicita-vs-realizada-percentil", op="<", value=33.33)] for n, d in S.items() if "iv-rv" in n)
+
+
+def test_combo_cap_and_hedge_legs():
+    S = dict(PF.combo_specs(True, True, True, True, True)); T = {n: StructureSpec.from_dict(dict(d, root="SPXW")) for n, d in S.items()}
+    assert len(T) == 9 and [t.when_mult for n, t in T.items() if n.endswith("cap")] == [.75] * 5
+    ro, iv = T["combo 0dte risk-off 14h cap"], T["combo 0dte iv-rv 11h cap"]
+    assert ro.when == iv.filters and iv.when == ro.filters                      # each one shrinks when the other also trades
+    h = [t for n, t in T.items() if "hedge" in n]
+    assert [t.entry_m for t in h] == [30, 90] and all(l.qty == 1 and l.value == .1 for t in h for l in t.legs) and h[0].size == 18 and h[0].size_kind == "notional"
+    assert not any("when" in d["size"] for _, d in PF.combo_specs(True, True, True, True))
+
+
+def _signals(p, hmm, gex, iv):
+    (p / "signals").mkdir(exist_ok=True); d = pd.bdate_range("2026-01-05", periods=5)
+    for n, x in (("regime", hmm), ("mgex-v1-percentil", gex), ("implicita-vs-realizada-percentil", iv)): pd.DataFrame(dict(date=d, value=[50 if n != "regime" else 0] * 4 + [x])).to_csv(p / "signals" / f"{n}.csv", index=False)
+    pd.DataFrame(dict(Date=d, SPX=5000., VIX=15., VIX3M=17.)).to_csv(p / "indicators.csv", index=False); return MarketData(p)
+
+
+@pytest.mark.parametrize("hmm,gex,iv,want", [
+    (1, 10, 5, [("11:00", "Sell", .25), ("12:00", "Sell", .25), ("13:00", "Sell", .25), ("14:00", "Sell", .375), ("15:00", "Sell", .375)]),
+    (0, 50, 90, [("10:00", "Buy", None), ("11:00", "Buy", None), ("14:00", "Sell", .5), ("14:00", "Sell", .2)]),
+    (0, 10, 50, []),
+    (1, 80, 50, [("14:00", "Sell", .5), ("14:00", "Sell", .2), ("15:00", "Sell", .5)])])
+def test_plan_turns_the_readings_into_orders(tmp_path, hmm, gex, iv, want):
+    r = PF.plan(_signals(tmp_path, hmm, gex, iv), account=1e6)
+    assert r["asof"] == "2026-01-09" and r["session"] == "2026-01-12" and not r["old"]
+    assert [(o["time"], o["side"], round(o["risk_pct"], 4) if "risk_pct" in o else None) for o in r["orders"]] == want
+    if iv == 90: assert r["orders"][0]["contracts"] == pytest.approx(180000 / 500000)
+

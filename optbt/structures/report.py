@@ -179,7 +179,7 @@ def build(R, lang="es") -> bytes:
         g.text(X0, y - .027, f"{name}  ·  {s['start']} – {s['end']}  ·  {s['days']} {t['days']}  ·  {t['src'].get(kind, kind)}", size=8.5, color=MUTED, va="top")
         y = wrap(g, X0, y - .049, f"{t['strat']}: " + ". ".join(i[:1].upper() + i[1:] for i in describe(q, lang)) + ".", X1 - X0, color=INK)
         y -= .012
-        K = [("CAGR", P(s["cagr"])), ("Sharpe", N(s["sharpe"])), (t["vol"], P(s["vol"])), (t["mdd"], P(s["max_dd"])), (t["trades"], f"{s['trades']}"), (t["skew"], N(s["skew"])), (t["win"], P(s["win"], 0)), (t["pts"], N(s["avg_points"]))]
+        K = [("CAGR", P(s["cagr"])), ("Sharpe", N(s["sharpe"])), ("Sortino", N(s.get("sortino"))), (t["vol"], P(s["vol"])), (t["mdd"], P(s["max_dd"])), (t["trades"], f"{s['trades']}"), (t["skew"], N(s["skew"])), (t["win"], P(s["win"], 0)), (t["pts"], N(s["avg_points"]))]
         g.add_artist(matplotlib.lines.Line2D([X0, X1], [y + .004, y + .004], color=LINE, lw=.8))
         for i, (a, b) in enumerate(K):
             x = X0 + i * (X1 - X0) / len(K)
@@ -233,9 +233,9 @@ def build(R, lang="es") -> bytes:
         y = bot - .042
         if len(R) > 1:
             head(g, y, t["cmp"])
-            y = table(g, y - .02, [t["run"], t["trades"], "CAGR", "Sharpe", t["vol"], t["mdd"], t["skew"], t["win"]],
-                      [[k[:46]] + [f"{o['summary']['trades']}", P(o["summary"]["cagr"]), N(o["summary"]["sharpe"]), P(o["summary"]["vol"]), P(o["summary"]["max_dd"]), N(o["summary"]["skew"]), P(o["summary"]["win"], 0)] for k, o in zip(nm, R)],
-                      [X0, .46, .54, .61, .70, .79, .865, X1], ["left"] + ["right"] * 7, bold=(0,))
+            y = table(g, y - .02, [t["run"], t["trades"], "CAGR", "Sharpe", "Sortino", t["vol"], t["mdd"], t["skew"], t["win"]],
+                      [[k[:46]] + [f"{o['summary']['trades']}", P(o["summary"]["cagr"]), N(o["summary"]["sharpe"]), N(o["summary"].get("sortino")), P(o["summary"]["vol"]), P(o["summary"]["max_dd"]), N(o["summary"]["skew"]), P(o["summary"]["win"], 0)] for k, o in zip(nm, R)],
+                      [X0, .42, .50, .57, .645, .72, .80, .87, X1], ["left"] + ["right"] * 8, bold=(0,))
         head(g, cy + .012, t["concl"])
         wrap(g, X0, cy - .008, conclusion(R, lang), X1 - X0, size=9)
         pdf.savefig(g)

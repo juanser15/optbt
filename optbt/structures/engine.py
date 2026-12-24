@@ -321,10 +321,10 @@ def run_many(specs, source, start=None, end=None, nav0: float = 1e6, progress=No
 
 def _walk(spec: StructureSpec, source, days, nav0, market):
     """coroutine: send one session at a time, then None to get the StructureResult"""
-    if spec.filters:
+    if spec.filters or spec.when:
         if market is None:
             raise StructureError("filters", "no market data loaded for the filters")
-        for r in spec.filters:
+        for r in spec.filters + spec.when:
             market.value(r.var, days[0], r.n)
     nav, live, rows, daily, contrib, notes, tid, miss = nav0, [], [], [], [], [], 0, {}
     legs_dte = {l.dte for l in spec.legs}
@@ -418,6 +418,8 @@ def _walk(spec: StructureSpec, source, days, nav0, market):
                                 lots = nav * spec.size / 100 / (risk * MULT) if risk > 0.01 else 0.0
                             else:
                                 lots = nav * spec.size / 100 / (F0 * MULT) if spec.size_kind == "notional" else spec.size
+                            if spec.when and market.passes(spec.when, day) is None:
+                                lots *= spec.when_mult
                             if spec.min_credit and prem < spec.min_credit or spec.min_credit_pct and not (prem > 0 and prem / (prem + max(ml, 0)) * 100 >= spec.min_credit_pct):
                                 why_not = "credit below the minimum"
                             elif lots <= 0:
@@ -461,13 +463,19 @@ def _walk(spec: StructureSpec, source, days, nav0, market):
     yield StructureResult(T, D, C, notes)
 
 
+def sortino(r) -> float:
+    """mean over the downside deviation (root mean square of the negative days, all days counted), annualized"""
+    dn = float(np.sqrt((np.minimum(r, 0) ** 2).mean()))
+    return float(r.mean()) / dn * 252 ** .5 if dn > 0 else np.nan
+
+
 # ---- analysis --------------------------------------------------------------------------------------------------------
 def stats(r: pd.Series) -> dict:
-    """daily returns -> CAGR, Sharpe (no cash rate subtracted), vol, max drawdown, skew; 252 days a year"""
+    """daily returns -> CAGR, Sharpe and Sortino (no cash rate subtracted), vol, max drawdown, skew; 252 days a year"""
     r = r.astype(float)
     e = np.r_[1.0, (1 + r).cumprod()]
     sd = r.std()
-    return dict(days=len(r), total=e[-1] - 1, cagr=(e[-1] ** (252 / len(r)) - 1) if e[-1] > 0 else -1.0, sharpe=r.mean() / sd * 252 ** .5 if sd > 0 else np.nan,
+    return dict(days=len(r), total=e[-1] - 1, cagr=(e[-1] ** (252 / len(r)) - 1) if e[-1] > 0 else -1.0, sharpe=r.mean() / sd * 252 ** .5 if sd > 0 else np.nan, sortino=sortino(r),
                 vol=sd * 252 ** .5, max_dd=float((e / np.maximum.accumulate(e) - 1).min()), skew=float(r.skew()))
 
 

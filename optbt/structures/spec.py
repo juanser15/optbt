@@ -15,7 +15,7 @@ exit      {mode expiry|time, time "15:50", dte (close when this many days are le
           take_profit / stop_loss are multiples of the premium at entry, options only and measured mid to mid, so they fire at the same
           moment whatever fill you assume (0.5 = half the credit earned; 1.0 = lost one credit). 0 = off
 fills     {spread_frac 0 = mid .. 1 = pay the full half-spread, commission $ per contract}
-size      {kind max_loss|notional|contracts, value}   max_loss/notional in % of the account
+size      {kind max_loss|notional|contracts, value, when {mult, filters}}   max_loss/notional in % of the account; when: the size is multiplied by mult on days when all its filters hold
 skip      {events [FOMC, jobs, CPI, chair], scope entry|life, dates [..]}"""
 from __future__ import annotations
 
@@ -116,6 +116,8 @@ class StructureSpec:
     hedge_m: int = 360
     hedge_band: float = 0.05
     hedge_cost: float = 0.15
+    when: tuple = ()
+    when_mult: float = 1.0
 
     @classmethod
     def from_dict(cls, d: dict) -> "StructureSpec":
@@ -164,8 +166,8 @@ class StructureSpec:
             dates = frozenset(pd.to_datetime(list(k.get("dates") or [])))
         except ValueError as er:
             raise StructureError("skip", f"bad date in the skip list: {er}") from er
-        rules = []
-        for r in d.get("filters") or []:
+        rules, w = [], s.get("when") or {}
+        for r in list(d.get("filters") or []) + list(w.get("filters") or []):
             v = str(r.get("var", ""))
             if v not in FILTERS and not (v.startswith("file:") and len(v) > 5):
                 raise StructureError("filters", f"unknown market filter {v!r}")
@@ -177,7 +179,7 @@ class StructureSpec:
             rules.append(Rule(v, r["op"], _num(r, "value", 0, "filters"), int(_num(r, "n", FILTERS[v]["n"], "filters", 1, 500)) if has_n else 0))
             if v in ("rv", "vix_rv") and rules[-1].n < 5:
                 raise StructureError("filters", "realized vol needs at least 5 days")
-        h = d.get("hedge") or {}
+        nf, h = len(d.get("filters") or []), d.get("hedge") or {}
         hm = h.get("mode") or "none"
         if hm not in ("none", "interval", "daily", "band"):
             raise StructureError("hedge", "hedge must be none, interval, daily or band")
@@ -189,8 +191,8 @@ class StructureSpec:
                  hhmm(x.get("time") or "15:50"), int(_num(x, "dte", 0, "exit", 0)), _num(x, "take_profit", 0, "take_profit", 0),
                  _num(x, "stop_loss", 0, "stop_loss", 0), bool(x.get("touch")), _num(fi, "spread_frac", 0, "spread_frac", 0, 2),
                  _num(fi, "commission", 0.65, "commission", 0), kind, _num(s, "value", 1, "size", 1e-9), ev, k.get("scope", "entry"), dates,
-                 _num(e, "min_credit", 0, "min_credit", 0), mcp, tuple(rules), hm, int(_num(h, "every", 60, "hedge", 1)), hhmm(h.get("time") or "15:30"),
-                 _num(h, "band", 0.05, "hedge", 0.001), _num(h, "cost", HEDGE_COST.get(str(d.get("root", "SPXW")).upper(), 0.01), "hedge", 0))
+                 _num(e, "min_credit", 0, "min_credit", 0), mcp, tuple(rules[:nf]), hm, int(_num(h, "every", 60, "hedge", 1)), hhmm(h.get("time") or "15:30"),
+                 _num(h, "band", 0.05, "hedge", 0.001), _num(h, "cost", HEDGE_COST.get(str(d.get("root", "SPXW")).upper(), 0.01), "hedge", 0), tuple(rules[nf:]), _num(w, "mult", 1, "size", 0, 10))
         if not 1 <= sp.entry_m < 390:
             raise StructureError("time", "entry must be between 09:31 and 15:59 New York")
         if mode == "time" and not 1 < sp.exit_m <= 390:

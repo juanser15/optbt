@@ -368,10 +368,17 @@ def create_app(ws: Workspace, data=None, rv=None, st=None):
             except KeyError as e:
                 return JSONResponse(dict(error=f"no run {e}", field="overlays"), 404)
 
+        @app.get("/api/st/plan")
+        def st_plan(asof: str = "", account: float = 1e6, size: float = 1.0):
+            try:
+                return st.plan(asof, account, size)
+            except (StructureError, ValueError) as e:
+                return JSONResponse(dict(error=str(e), field=getattr(e, "field", "plan")), 400)
+
         @app.post("/api/st/combo")
         def st_combo(req: dict | None = None):
             try:
-                return st.start_combo(*[(req or {}).get(k) for k in ("extra", "ivrv", "split")])
+                return st.start_combo(*[(req or {}).get(k) for k in ("extra", "ivrv", "split", "hedge", "cap")])
             except StructureError as e:
                 return JSONResponse(dict(error=str(e), field=e.field), 400)
 
