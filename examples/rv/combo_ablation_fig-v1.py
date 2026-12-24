@@ -7,7 +7,7 @@ NAVY, ORG, GRY, INK, MUT = "#12355b", "#c8792b", "#b4bcc6", "#16202e", "#5d6773"
 A, B = [T[T.index.str.startswith(s)].sort_values(ascending=s == "- ") for s in ("- ", "+ ")]; f, a = plt.subplots(figsize=(7.1, 3.35)); y = 0; tk = []
 def head(t): global y; a.text(-.02, y, t, weight="bold", size=9.6, color=INK, ha="right", va="center"); y -= 1
 def bar(n, v, c, w="normal"): global y; a.barh(y, v, color=c, height=.7, zorder=2); a.text(-.02, y, n, ha="right", va="center", color=INK, weight=w); a.text(v + .03, y, f"{v:.2f}", va="center", color=INK, weight=w, size=8.8, zorder=5, bbox=dict(fc="white", ec="none", pad=.6)); y -= 1
-bar("Combo as it is", T["Combo"], NAVY, "bold"); y -= .35; head("Take one out")
+bar("Combo", T["Combo"], NAVY, "bold"); y -= .35; head("Take one out")
 for k, v in A.items(): bar("No " + k[2:], v, ORG)
 y -= .35; head("Add one more")
 for k, v in B.items(): bar(k, v, GRY)

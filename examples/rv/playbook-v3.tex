@@ -1,0 +1,134 @@
+\documentclass[11pt]{article}
+\usepackage[a4paper,left=16mm,right=16mm,top=18mm,bottom=15mm,headsep=5mm,footskip=7mm]{geometry}
+\usepackage{fontspec,amsmath,graphicx,booktabs,xcolor,microtype,titlesec,enumitem,fancyhdr,tabularx,array}
+\usepackage{mathptmx}\setmainfont{TeX Gyre Termes}\newfontfamily\sans{TeX Gyre Heros}
+\definecolor{navy}{HTML}{12355B}\definecolor{org}{HTML}{B96A1E}\definecolor{mut}{HTML}{5D6773}\definecolor{bg}{HTML}{F1F4F8}
+\setlength{\parindent}{0pt}\setlength{\parskip}{3.6pt}\setlist{nosep,leftmargin=11pt,itemsep=1.5pt}\abovedisplayskip=3pt\belowdisplayskip=3pt\abovedisplayshortskip=2pt\belowdisplayshortskip=2pt
+\titleformat{\section}{\sans\bfseries\color{navy}\fontsize{11}{13}\selectfont}{\thesection.}{4pt}{}[\vspace{-7pt}{\color{navy}\rule{\linewidth}{.5pt}}]\titlespacing*{\section}{0pt}{5pt}{-3pt}
+\newcommand{\fcap}[1]{{\sans\fontsize{8.6}{10.5}\selectfont\bfseries\color{navy}#1\par}}\newcommand{\nt}[1]{{\sans\fontsize{7.6}{9.4}\selectfont\color{mut}#1\par}}
+\pagestyle{fancy}\fancyhf{}\renewcommand{\headrulewidth}{.4pt}\renewcommand{\headrule}{{\color{navy}\hrule height .4pt}}
+\fancyhead[L]{\sans\fontsize{8}{9}\selectfont\color{navy}\bfseries MERIDIUM RESEARCH}\fancyhead[R]{\sans\fontsize{8}{9}\selectfont\color{mut}24 December 2026 · Internal use}
+\fancyfoot[L]{\sans\fontsize{7.4}{9}\selectfont\color{mut}Backtest. Past performance does not guarantee future results.}\fancyfoot[R]{\sans\fontsize{7.6}{9}\selectfont\color{mut}\thepage/3}
+\renewcommand{\arraystretch}{1.05}
+\emergencystretch=3em\hyphenpenalty=10000\exhyphenpenalty=10000 \usepackage{tikz}\usetikzlibrary{positioning}\setlength{\parskip}{5pt}\begin{document}
+{\sans\bfseries\color{navy}\fontsize{21}{25}\selectfont From signals to orders\par}\vspace{2pt}
+{\sans\fontsize{11.5}{15}\selectfont\color{mut}Combo Signals Condor: a case study of trading with Regimecast and Flowcast.\par}\vspace{6pt}
+\colorbox{bg}{\parbox{\dimexpr\linewidth-2\fboxsep}{\vspace{3pt}
+\begin{itemize}[itemsep=3pt]
+\item After the close, read three numbers: one in Regimecast, two in Flowcast. They set the orders for the next day.
+\item Send each order at its hour. There are 3 or 4 on an average day and never more than 6. On 6\% of days there are none.
+\item Everything is held to expiry and settles in cash. There is nothing to adjust during the day.
+\end{itemize}\vspace{3pt}}}
+
+\section{From three readings to the orders}
+\textbf{Regimecast} gives the HMM regime. \textbf{Flowcast} gives GEX and IV / realized. No other Meridium app is used.
+\input{flow.tex}
+\nt{Low, mid and high: thirds of the past year, so “low” is below percentile 33. IV / realized: 7-day SPX implied vol divided by the realized vol of the last 10 sessions. New York time.}
+\vspace{4pt}
+
+\section{What each app adds}
+\fcap{Figure 1. The same book run four times: no signals, one app at a time, and both}
+\includegraphics[width=\linewidth]{fa.pdf}
+{\sans\fontsize{9.2}{12.2}\selectfont\begin{tabularx}{\linewidth}{X*{6}{r}}\toprule
+Same positions, sizes and hours & Trades & CAGR & Sharpe & Sortino & Vol & Max DD\\\midrule
+No signals: every order, every day & 8,766 & 5.9\% & 0.92 & 1.12 & 6.4\% & −6.9\%\\
+Regimecast only & 7,113 & 6.6\% & 1.25 & 1.53 & 5.2\% & −5.3\%\\
+Flowcast only & 4,932 & 9.9\% & 1.96 & 2.45 & 4.9\% & −4.1\%\\
+\textbf{Regimecast + Flowcast} & \textbf{3,389} & \textbf{10.4\%} & \textbf{3.06} & \textbf{4.18} & \textbf{3.3\%} & \textbf{−1.7\%}\\\bottomrule\end{tabularx}}
+\nt{January 2023 to 4 December 2026, size 1. GEX is MGEX, Meridium's own series. Signals taken from Meridium research files. Rules chosen on this same period: live numbers should come in lower.}
+
+Flowcast decides whether to sell, buy or stay out. Regimecast decides which condor to sell. With both, the book makes 10.4\% a year instead of 5.9\%, with half the vol and less than half the trades.
+
+\newpage
+\section{The trading day}
+{\sans\fontsize{9.6}{13.6}\selectfont\begin{tabularx}{\linewidth}{>{\bfseries}p{33mm}X}\toprule
+After the close & Read HMM in Regimecast, GEX and IV / realized in Flowcast. Look up tomorrow's orders in Table 1. Set the sizes.\\
+10:00 and 11:00 & If IV / realized is high: buy the strangle, half each time.\\
+11:00, 12:00, 13:00 & If IV / realized is low: sell a 0DTE condor, a third each time.\\
+14:00 & Sell the 0DTE (first half), 2-day and 14-day condors that apply.\\
+15:00 & If risk-off: sell the second half of the 0DTE condor.\\
+16:00 & 0DTE positions settle in cash. Read the three numbers again.\\\bottomrule\end{tabularx}}
+
+
+\section{Tomorrow's orders}
+\fcap{Table 1. Find the row and the column. The share of days in each case is in grey}
+{\sans\fontsize{9}{12.2}\selectfont\renewcommand{\arraystretch}{1.12}\newcommand{\sh}[1]{\newline\textcolor{mut}{\fontsize{8}{10}\selectfont #1 of days}}
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash\bfseries}p{21mm}*{4}{>{\raggedright\arraybackslash}X}}\toprule
+ & \textbf{Risk-on, GEX low} & \textbf{Risk-on, GEX mid or high} & \textbf{Risk-off, GEX low} & \textbf{Risk-off, GEX mid or high}\\\midrule
+IV / realized low & Sell 0DTE at 11, 12, 13\sh{3\%} & Sell 0DTE at 11, 12, 13\newline Sell 2-day and 14-day at 14\sh{17\%} & Sell 0DTE at 11, 12, 13, 14, 15 (capped)\sh{5\%} & Sell 0DTE at 11, 12, 13, 14, 15 (capped)\newline Sell 14-day at 14\sh{7\%}\\\midrule
+IV / realized mid & No orders\sh{6\%} & Sell 2-day and 14-day at 14\sh{16\%} & Sell 0DTE at 14, 15\sh{3\%} & Sell 0DTE at 14, 15\newline Sell 14-day at 14\sh{5\%}\\\midrule
+IV / realized high & Buy strangle at 10, 11\sh{11\%} & Buy strangle at 10, 11\newline Sell 2-day and 14-day at 14\sh{16\%} & Buy strangle at 10, 11\newline Sell 0DTE at 14, 15\sh{4\%} & Buy strangle at 10, 11\newline Sell 0DTE at 14, 15\newline Sell 14-day at 14\sh{7\%}\\\bottomrule\end{tabularx}}
+\nt{985 sessions, January 2023 to 4 December 2026.}
+
+\section{What to trade and how much}
+\fcap{Table 2. Structure and size, for size 1 and for a \$1,000,000 account at size 3}
+{\sans\fontsize{9.2}{12.6}\selectfont\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash\bfseries}p{45mm}Xrr}\toprule
+Order & Strikes & Size 1 & \$1M, size 3\\\midrule
+0DTE condor, 14:00, 15:00 & Sell 15-delta put and call, buy 5-delta & max loss 0.50\% each & \$15,000 each\\
+0DTE condor, 11:00 to 13:00 & Same & max loss 0.33\% each & \$10,000 each\\
+2-day condor & Same, expiry nearest to 2 days (2 to 5) & max loss 0.50\% & \$15,000\\
+14-day condor & Same, expiry nearest to 14 days (12 to 17) & max loss 0.20\% & \$6,000\\
+0DTE strangle & Buy 10-delta put and call & notional 18\% each & \$540,000 each\\\midrule
+Cap & Both 0DTE condor rules on the same day & 0DTE sizes $\times$ 0.75 & \$45,000 in all\\\bottomrule\end{tabularx}}
+\vspace{5pt}
+
+\textbf{Number of contracts.} For a condor with wing width $W$ and credit $c$, in index points, and for the strangle with the index at $S$:
+\[ n_{\text{condor}}=\frac{\text{max loss in dollars}}{100\,(W-c)+2.60}\qquad\qquad n_{\text{strangle}}=\frac{\text{notional in dollars}}{100\,S} \]
+Round condors down. If the result is below 1, use XSP, which is one tenth of SPX: multiply by 10 and use one tenth of each strike, at the nearest listed one.
+
+Skip a condor with no credit. On half days, send only the orders before 13:00.
+
+\newpage
+\section{Example ticket}
+\textbf{Friday 20 November 2026, after the close.} Regimecast: HMM \textbf{risk-off}. Flowcast: GEX \textbf{low} (percentile 4), IV / realized \textbf{high} (percentile 81).
+
+High IV / realized: buy the strangle early, because SPX tends to move more than the option charges for. Risk-off: sell the 0DTE condor late, once most of the day's move is done. Low GEX: no 14-day condor.
+\vspace{3pt}
+
+\fcap{Table 3. Orders for Monday 23 November, \$1,000,000 account at size 3}
+\newcommand{\tkh}{Time & Order & Strikes (SPX) & Contracts & Price & At risk & Result\\\midrule}
+{\sans\fontsize{8.5}{11.6}\selectfont\begin{tabularx}{\linewidth}{l l >{\raggedright\arraybackslash}X r r r r}\toprule
+\tkh
+10:00 & Buy strangle, 0DTE & Buy 7065 put, 7360 call & 7 XSP & 10.90 & \$763 & $-$\$772\\
+11:00 & Buy strangle, 0DTE & Buy 7130 put, 7355 call & 7 XSP & 8.57 & \$600 & $-$\$609\\
+14:00 & Sell condor, 0DTE & Sell 7185 put, 7270 call; buy 7140 put, 7295 call & 3 SPX & 4.04 & \$12,289 & +\$1,203\\
+15:00 & Sell condor, 0DTE & Sell 7210 put, 7270 call; buy 7180 put, 7295 call & 5 SPX & 3.29 & \$13,353 & +\$1,634\\
+\bottomrule\end{tabularx}}
+\nt{Price in SPX points. Day result: +\$1,456. The strangles expired worthless, as they do about 4 days in 5, and the condors paid for them.}
+
+\section{Two bad days}
+\fcap{Table 4. The hedge pays: Wednesday 18 December 2024, SPX $-$3.0\%}
+{\sans\fontsize{8.5}{11.6}\selectfont\begin{tabularx}{\linewidth}{l l >{\raggedright\arraybackslash}X r r r r}\toprule
+\tkh
+10:00 & Buy strangle, 0DTE & Buy 6000 put, 6100 call & 9 XSP & 3.50 & \$315 & +\$11,179\\
+11:00 & Buy strangle, 0DTE & Buy 6015 put, 6105 call & 9 XSP & 3.21 & \$289 & +\$12,555\\
+14:00 & Sell condor, 0DTE & Sell 6025 put, 6095 call; buy 6000 put, 6115 call & 6 SPX & 3.49 & \$12,903 & $-$\$12,919\\
+14:00 & Sell condor, 14-day & Sell 5920 put, 6180 call; buy 5730 put, 6240 call & 3 XSP & 12.87 & \$5,314 & $-$\$773\\
+15:00 & Sell condor, 0DTE & Sell 5945 put, 6000 call; buy 5925 put, 6020 call & 8 SPX & 2.69 & \$13,845 & $-$\$13,866\\
+\bottomrule\end{tabularx}}
+\nt{Close before: risk-off, GEX mid, IV / realized high. Result: $-$\$3,824, against $-$\$27,558 without the strangles.}
+\vspace{4pt}
+
+\fcap{Table 5. No hedge that day: Friday 20 November 2026, SPX $-$3.8\%}
+{\sans\fontsize{8.5}{11.6}\selectfont\begin{tabularx}{\linewidth}{l l >{\raggedright\arraybackslash}X r r r r}\toprule
+\tkh
+14:00 & Sell condor, 0DTE & Sell 6975 put, 7090 call; buy 6930 put, 7130 call & 3 SPX & 6.30 & \$11,611 & $-$\$11,619\\
+15:00 & Sell condor, 0DTE & Sell 6910 put, 7020 call; buy 6865 put, 7050 call & 3 SPX & 5.18 & \$11,946 & +\$1,546\\
+\bottomrule\end{tabularx}}
+\nt{Close before: risk-off, GEX low, IV / realized mid. Result: $-$\$10,073. The wings and the second entry limited the loss.}
+
+\section{One full week}
+\fcap{Table 6. 2 to 6 November 2026, same account. Readings are from the previous close}
+{\sans\fontsize{8.8}{12}\selectfont\begin{tabularx}{\linewidth}{l l l l >{\raggedright\arraybackslash}X r}\toprule
+Session & HMM & GEX & IV / realized & Orders & Result\\\midrule
+Mon 2 Nov & Risk-on & Low (6) & Mid (64) & No orders & –\\
+Tue 3 Nov & Risk-on & Low (5) & High (79) & Buy strangle 0DTE at 10:00, 11:00 & $-$\$617\\
+Wed 4 Nov & Risk-on & Low (9) & High (75) & Buy strangle 0DTE at 10:00, 11:00 & $-$\$693\\
+Thu 5 Nov & Risk-on & Mid (54) & Low (14) & Sell condor 0DTE at 11:00, 12:00, 13:00; Sell condor 2-day at 14:00; Sell condor 14-day at 14:00 & +\$3,407\\
+Fri 6 Nov & Risk-off & Low (1) & Low (25) & Sell condor 0DTE at 11:00, 12:00, 13:00, 14:00, 15:00 & +\$3,990\\
+\bottomrule\end{tabularx}}
+\nt{Percentiles in brackets. Result of the orders opened that day, once expired. We picked this week because it shows most cases.}
+\vspace{2pt}
+
+All of this can be traded by hand. The options are listed SPX and XSP, there are six possible times a day, and nothing to decide in between.
+\end{document}
