@@ -14,14 +14,20 @@ from optbt.structures.spec import StructureError
 
 COMBO = dict(source="hour:SPXW", start="2023-01-01", signals=("file:regime", "file:mgex-v1-percentil"),
              runs=(("combo 0dte risk-off", 0, 0, 0, 1.0, [("file:regime", ">", .5)]), ("combo 2-day risk-on", 2, 2, 5, .5, [("file:regime", "<", .5), ("file:mgex-v1-percentil", ">", 33.34)])),
+             ivrv="file:implicita-vs-realizada-percentil",      # 7-day implied over 10-day realized, percentile of a year
              extra=("combo 14-day gex", 14, 12, 17, .2, [("file:mgex-v1-percentil", ">", 33.34)]))      # optional third leg, 0.2% a trade, about ten open at once
 
 
-def combo_specs(extra=False):
-    """the runs of Combo Signals Condor at 1% a day: 15 delta sold, 5 bought, 14:00, held to expiry; extra adds the 14-day leg"""
+def combo_specs(extra=False, ivrv=False, split=False):
+    """the runs of Combo Signals Condor at 1% a day: 15 delta sold, 5 bought, 14:00, held to expiry. extra adds the 14-day leg; ivrv adds 0DTE condors at 11:00, 12:00 and 13:00
+    (a third of 1% each) when implied over realized is in its low third; split sells the risk-off 0DTE condor half at 14:00 and half at 15:00"""
+    a, b = COMBO["runs"]
+    A = [(a[0], a, "14:00")] if not split else [(f"{a[0]} {h}h", a[:4] + (.5,) + a[5:], f"{h}:00") for h in (14, 15)]
+    A += [(b[0], b, "14:00")] + ([(COMBO["extra"][0], COMBO["extra"], "14:00")] if extra else [])
+    A += [(f"combo 0dte iv-rv {h}h", ("", 0, 0, 0, 1 / 3, [(COMBO["ivrv"], "<", 33.33)]), f"{h}:00") for h in (11, 12, 13)] if ivrv else []
     legs = [dict(type=t, qty=q, by="delta", value=v) for t in "PC" for q, v in ((-1, .15), (1, .05))]
-    return [(n, dict(legs=legs, dte=dict(target=t, min=a, max=b), entry=dict(time="14:00", max_open=60), size=dict(kind="max_loss", value=z), filters=[dict(var=v, op=o, value=x) for v, o, x in f]))
-            for n, t, a, b, z, f in COMBO["runs"] + ((COMBO["extra"],) if extra else ())]
+    return [(n, dict(legs=legs, dte=dict(target=t, min=a, max=b), entry=dict(time=h, max_open=60), size=dict(kind="max_loss", value=z), filters=[dict(var=v, op=o, value=x) for v, o, x in f]))
+            for n, (_, t, a, b, z, f), h in A]
 
 
 class Assets:

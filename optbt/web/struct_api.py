@@ -185,18 +185,20 @@ class StructWorkspace:
             raise StructureError("overlays", "the same run is there twice")
         return clean(PF.combine(self.assets, self.market, ov, dict(req.get("base") or {}), list(req.get("bench") or [])[:4], req.get("start") or None, req.get("end") or None))
 
-    def start_combo(self, extra=False) -> dict:
+    def start_combo(self, extra=False, ivrv=False, split=False) -> dict:
         """run the legs of Combo Signals Condor and keep them as normal runs"""
         c = PF.COMBO
         if c["source"] not in self.src or not set(c["signals"]) <= set(self.market.available()):
             raise StructureError("combo", "it needs the hourly SPX data and the regime and MGEX files in the signals folder")
+        if ivrv and c["ivrv"] not in self.market.available():
+            raise StructureError("combo", "the implied over realized leg needs implicita-vs-realizada-percentil.csv in the signals folder")
         jid = uuid.uuid4().hex[:10]
         self.jobs[jid] = dict(id=jid, status="running", stage="starting")
-        threading.Thread(target=self._combo, args=(jid, c, bool(extra)), daemon=True).start()
+        threading.Thread(target=self._combo, args=(jid, c, PF.combo_specs(bool(extra), bool(ivrv), bool(split))), daemon=True).start()
         return self.jobs[jid]
 
-    def _combo(self, jid, c, extra=False):
-        j, S = self.jobs[jid], PF.combo_specs(extra)
+    def _combo(self, jid, c, S):
+        j = self.jobs[jid]
         try:
             with self._lock:
                 src = self.src[c["source"]]

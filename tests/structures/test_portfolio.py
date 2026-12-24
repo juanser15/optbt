@@ -66,3 +66,10 @@ def test_combo_legs_are_the_frozen_rule():
     assert (a.dte, b.dte, a.size, b.size) == (0, 2, 1.0, .5) and a.entry_m == b.entry_m == 270 and len(b.filters) == 2
     c = PF.combo_specs(True)[2][1]
     assert len(PF.combo_specs()) == 2 and c["dte"]["target"] == 14 and c["size"]["value"] == .2 and [f["var"] for f in c["filters"]] == ["file:mgex-v1-percentil"]
+
+
+def test_combo_ivrv_and_split_legs():
+    S = dict(PF.combo_specs(True, True, True)); T = {n: StructureSpec.from_dict(dict(d, root="SPXW")) for n, d in S.items()}
+    assert [t.entry_m for t in T.values()] == [270, 330, 270, 270, 90, 150, 210]
+    assert abs(sum(t.size for n, t in T.items() if "iv-rv" in n) - 1) < 1e-9 and sum(t.size for n, t in T.items() if "risk-off" in n) == 1.0
+    assert all(d["filters"] == [dict(var="file:implicita-vs-realizada-percentil", op="<", value=33.33)] for n, d in S.items() if "iv-rv" in n)

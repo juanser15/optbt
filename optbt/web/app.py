@@ -371,7 +371,7 @@ def create_app(ws: Workspace, data=None, rv=None, st=None):
         @app.post("/api/st/combo")
         def st_combo(req: dict | None = None):
             try:
-                return st.start_combo((req or {}).get("extra"))
+                return st.start_combo(*[(req or {}).get(k) for k in ("extra", "ivrv", "split")])
             except StructureError as e:
                 return JSONResponse(dict(error=str(e), field=e.field), 400)
 
